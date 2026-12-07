@@ -12,7 +12,7 @@ An offline theatre cue-sheet manager for jailbroken iPads (iOS 9, ARMv7, rootful
 
 ## Build
 
-Use Theos with an ARMv7-capable toolchain and iPhoneOS10.3.sdk. See https://theos.dev/docs/32-bit-deployment and https://theos.dev/docs/installation-linux.
+Use Theos with an ARMv7-capable toolchain and a complete device iPhoneOS9.3.sdk. The patched Theos SDKs omitted required ARMv7 runtime symbols; CI uses the complete archived device SDK rather than the mixed simulator/device stubs. See https://theos.dev/docs/32-bit-deployment and https://theos.dev/docs/installation-linux.
 
     export THEOS="$HOME/theos"
     python3 scripts/resources.py

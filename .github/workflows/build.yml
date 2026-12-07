@@ -21,9 +21,9 @@ jobs:
           mkdir -p "$HOME/theos/toolchain/linux/iphone" "$HOME/theos/sdks"
           curl -fL --retry 3 https://github.com/sbingner/llvm-project/releases/latest/download/linux-ios-arm64e-clang-toolchain.tar.lzma -o "$RUNNER_TEMP/toolchain.tar.lzma"
           tar -xf "$RUNNER_TEMP/toolchain.tar.lzma" -C "$HOME/theos/toolchain/linux/iphone" --strip-components=1
-          git clone --depth 1 --filter=blob:none --sparse https://github.com/theos/sdks.git "$RUNNER_TEMP/sdks"
-          git -C "$RUNNER_TEMP/sdks" sparse-checkout set iPhoneOS10.3.sdk
-          cp -a "$RUNNER_TEMP/sdks/iPhoneOS10.3.sdk" "$HOME/theos/sdks/"
+          git clone --depth 1 --filter=blob:none --sparse https://github.com/mstg/iOS-full-sdk.git "$RUNNER_TEMP/sdks"
+          git -C "$RUNNER_TEMP/sdks" sparse-checkout set iPhoneOS9.3.sdk
+          cp -a "$RUNNER_TEMP/sdks/iPhoneOS9.3.sdk" "$HOME/theos/sdks/"
           echo "THEOS=$HOME/theos" >> "$GITHUB_ENV"
           echo "$HOME/theos/toolchain/linux/iphone/bin" >> "$GITHUB_PATH"
       - name: Compile and package
