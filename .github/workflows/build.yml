@@ -22,8 +22,8 @@ jobs:
           curl -fL --retry 3 https://github.com/sbingner/llvm-project/releases/latest/download/linux-ios-arm64e-clang-toolchain.tar.lzma -o "$RUNNER_TEMP/toolchain.tar.lzma"
           tar -xf "$RUNNER_TEMP/toolchain.tar.lzma" -C "$HOME/theos/toolchain/linux/iphone" --strip-components=1
           git clone --depth 1 --filter=blob:none --sparse https://github.com/theos/sdks.git "$RUNNER_TEMP/sdks"
-          git -C "$RUNNER_TEMP/sdks" sparse-checkout set iPhoneOS9.3.sdk
-          cp -a "$RUNNER_TEMP/sdks/iPhoneOS9.3.sdk" "$HOME/theos/sdks/"
+          git -C "$RUNNER_TEMP/sdks" sparse-checkout set iPhoneOS10.3.sdk
+          cp -a "$RUNNER_TEMP/sdks/iPhoneOS10.3.sdk" "$HOME/theos/sdks/"
           echo "THEOS=$HOME/theos" >> "$GITHUB_ENV"
           echo "$HOME/theos/toolchain/linux/iphone/bin" >> "$GITHUB_PATH"
       - name: Compile and package
@@ -40,3 +40,26 @@ jobs:
           name: CueSheet-iphoneos-arm
           path: packages/*.deb
           if-no-files-found: error
+      - name: Publish verified package to Zebra source
+        if: success()
+        env:
+          ZEBRA_REPO_TOKEN: ${{ secrets.ZEBRA_REPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "$ZEBRA_REPO_TOKEN" ]; then
+            echo "::warning::ZEBRA_REPO_TOKEN not configured; download artifact and upload to Zebra-Repo manually."
+            exit 0
+          fi
+          export GH_TOKEN="$ZEBRA_REPO_TOKEN"
+          gh repo clone RyvorSoftwares/Zebra-Repo "$RUNNER_TEMP/zebra"
+          cp packages/*.deb "$RUNNER_TEMP/zebra/debs/"
+          cd "$RUNNER_TEMP/zebra"
+          python3 scripts/build.py
+          git config user.name "CueSheet CI"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add debs/
+          if ! git diff --cached --quiet; then
+            git commit -m "Publish verified CueSheet package"
+            gh auth setup-git
+            git push origin main
+          fi

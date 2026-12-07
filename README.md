@@ -12,7 +12,7 @@ An offline theatre cue-sheet manager for jailbroken iPads (iOS 9, ARMv7, rootful
 
 ## Build
 
-Use Theos with an ARMv7-capable toolchain and iPhoneOS9.3.sdk. See https://theos.dev/docs/32-bit-deployment and https://theos.dev/docs/installation-linux.
+Use Theos with an ARMv7-capable toolchain and iPhoneOS10.3.sdk. See https://theos.dev/docs/32-bit-deployment and https://theos.dev/docs/installation-linux.
 
     export THEOS="$HOME/theos"
     python3 scripts/resources.py
@@ -23,9 +23,9 @@ GitHub Actions builds the .deb and verifies the package, architecture and signat
 
 ## Repository publication
 
-Target: https://github.com/RyvorSoftwares/ZebraRepo and https://zebra.ryvor.co.uk/.
+Target: https://github.com/RyvorSoftwares/Zebra-Repo and https://zebra.ryvor.co.uk/.
 
-Copy the verified .deb into the ZebraRepo package directory, regenerate Packages / Packages.gz / Packages.bz2 and Release using that repository's indexing script, then deploy the updated repository to its Cloudflare Pages project. Never publish an unsuccessful or unverified build. The first deployment is not automatic until cross-repository access is configured.
+Copy the verified .deb into the ZebraRepo package directory, regenerate Packages / Packages.gz / Packages.bz2 and Release using that repository's indexing script, then deploy the updated repository to its Cloudflare Pages project. Never publish an unsuccessful or unverified build. Set a fine-grained GitHub token with Contents read/write for Zebra-Repo as ZEBRA_REPO_TOKEN in CueSheet to automate transfer after package verification. Zebra-Repo requires CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID for its deployment workflow.
 
 ## Manual acceptance test
 
