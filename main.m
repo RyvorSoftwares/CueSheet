@@ -1,4 +1,6 @@
 #import <UIKit/UIKit.h>
+#import <QuartzCore/QuartzCore.h>
+#import <dispatch/dispatch.h>
 
 static NSString * const StoreKey = @"CueSheet.Library.v1";
 static UIColor *Ink(void) { return [UIColor colorWithRed:0.12 green:0.15 blue:0.19 alpha:1]; }
@@ -131,7 +133,7 @@ static void Confirm(UIViewController *vc, NSString *heading, NSString *message, 
 }
 - (void)viewWillAppear:(BOOL)animated{[super viewWillAppear:animated];[self.navigationController setToolbarHidden:NO animated:animated];[self refresh];}
 - (void)viewWillDisappear:(BOOL)animated{[super viewWillDisappear:animated];[self.navigationController setToolbarHidden:YES animated:animated];}
-- (void)refresh { [self.tableView reloadData];self.toolbarItems.lastObject.enabled=self.cues.count>0;UILabel *empty=[UILabel new];empty.text=@"No cues yet. Tap + to add Cue 1.";empty.textAlignment=NSTextAlignmentCenter;empty.textColor=[UIColor grayColor];empty.numberOfLines=0;self.tableView.backgroundView=self.cues.count?nil:empty;}
+- (void)refresh { [self.tableView reloadData];((UIBarButtonItem *)self.toolbarItems.lastObject).enabled=self.cues.count>0;UILabel *empty=[UILabel new];empty.text=@"No cues yet. Tap + to add Cue 1.";empty.textAlignment=NSTextAlignmentCenter;empty.textColor=[UIColor grayColor];empty.numberOfLines=0;self.tableView.backgroundView=self.cues.count?nil:empty;}
 - (void)rename {AskName(self,@"Rename cue sheet",self.sheet[@"name"],^(NSString *name){self.sheet[@"name"]=name;self.title=name;[[CSStore shared] save];});}
 - (void)show {if(!self.cues.count)return;[self setEditing:NO animated:NO];CSShow *vc=[CSShow new];vc.sheet=self.sheet;[self.navigationController pushViewController:vc animated:YES];}
 - (void)addCue {[self editCueAt:NSNotFound];}

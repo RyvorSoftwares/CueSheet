@@ -1,3 +1,37 @@
 # CueSheet
 
-Native theatre cue sheets for jailbroken iPads running iOS 9. ARMv7, rootful package, no network dependency during shows.
+An offline theatre cue-sheet manager for jailbroken iPads (iOS 9, ARMv7, rootful).
+
+## Use
+
+- Tap + to create a named show / cue sheet.
+- Open a sheet, tap + to add action, optional standby/trigger and multiline notes.
+- Cue 1, Cue 2, etc. are assigned by order. Edit mode supports dragging and deleting; changes to order reset live progress to Cue 1.
+- Tap Show mode to read one cue at a time with dark background, next cue preview and large Previous / GO controls. Restart returns to Cue 1 after confirmation. The screen stays awake while show mode is open.
+- Sheets and show progress persist locally. No network, account or cloud access required. Data is device-local, not synced between iPads.
+
+## Build
+
+Use Theos with an ARMv7-capable toolchain and iPhoneOS9.3.sdk. See https://theos.dev/docs/32-bit-deployment and https://theos.dev/docs/installation-linux.
+
+    export THEOS="$HOME/theos"
+    python3 scripts/resources.py
+    make package FINALPACKAGE=1 THEOS_PACKAGE_COMPRESSION=gzip
+    python3 scripts/verify_package.py
+
+GitHub Actions builds the .deb and verifies the package, architecture and signature. Download the CueSheet-iphoneos-arm artifact from a successful run. A package must be tested on an actual jailbroken iPad before show use.
+
+## Repository publication
+
+Target: https://github.com/RyvorSoftwares/ZebraRepo and https://zebra.ryvor.co.uk/.
+
+Copy the verified .deb into the ZebraRepo package directory, regenerate Packages / Packages.gz / Packages.bz2 and Release using that repository's indexing script, then deploy the updated repository to its Cloudflare Pages project. Never publish an unsuccessful or unverified build. The first deployment is not automatic until cross-repository access is configured.
+
+## Manual acceptance test
+
+1. Install on a jailbroken iPad 2; launch from the Home Screen.
+2. Create two sheets, add three cues to each, edit notes and reorder/delete.
+3. Check numbering and separate sheet contents.
+4. Enter show mode, advance/back, restart, rotate device and check idle timer.
+5. Force-close and reopen, confirm sheets and show position persist.
+6. Enable airplane mode and repeat cue navigation. Test with a rehearsal before relying on it during a show.

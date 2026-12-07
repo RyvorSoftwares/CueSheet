@@ -1,0 +1,42 @@
+name: Build legacy iOS package
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install legacy iOS toolchain
+        shell: bash
+        run: |
+          set -euxo pipefail
+          sudo apt-get update
+          sudo apt-get install -y build-essential fakeroot rsync curl perl git libxml2 libtinfo5 xz-utils file
+          git clone --depth 1 --recurse-submodules --shallow-submodules https://github.com/theos/theos.git "$HOME/theos"
+          mkdir -p "$HOME/theos/toolchain/linux/iphone" "$HOME/theos/sdks"
+          curl -fL --retry 3 https://github.com/sbingner/llvm-project/releases/latest/download/linux-ios-arm64e-clang-toolchain.tar.lzma -o "$RUNNER_TEMP/toolchain.tar.lzma"
+          tar -xf "$RUNNER_TEMP/toolchain.tar.lzma" -C "$HOME/theos/toolchain/linux/iphone" --strip-components=1
+          git clone --depth 1 --filter=blob:none --sparse https://github.com/theos/sdks.git "$RUNNER_TEMP/sdks"
+          git -C "$RUNNER_TEMP/sdks" sparse-checkout set iPhoneOS9.3.sdk
+          cp -a "$RUNNER_TEMP/sdks/iPhoneOS9.3.sdk" "$HOME/theos/sdks/"
+          echo "THEOS=$HOME/theos" >> "$GITHUB_ENV"
+          echo "$HOME/theos/toolchain/linux/iphone/bin" >> "$GITHUB_PATH"
+      - name: Compile and package
+        run: |
+          set -euxo pipefail
+          python3 scripts/resources.py
+          make package FINALPACKAGE=1 THEOS_PACKAGE_FORMAT=deb THEOS_PACKAGE_COMPRESSION=gzip
+      - name: Verify package
+        run: |
+          set -euxo pipefail
+          python3 scripts/verify_package.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CueSheet-iphoneos-arm
+          path: packages/*.deb
+          if-no-files-found: error
