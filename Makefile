@@ -6,5 +6,6 @@ APPLICATION_NAME = CueSheet
 CueSheet_FILES = main.m
 CueSheet_FRAMEWORKS = UIKit Foundation QuartzCore
 CueSheet_CFLAGS = -fobjc-arc
+CueSheet_LDFLAGS = -lc++
 CueSheet_INSTALL_PATH = /Applications
 include $(THEOS_MAKE_PATH)/application.mk

@@ -47,7 +47,8 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "$ZEBRA_REPO_TOKEN" ]; then
-            echo "::warning::ZEBRA_REPO_TOKEN not configured; download artifact and upload to Zebra-Repo manually."
+            echo "::warning::ZEBRA_REPO_TOKEN not configured; the verified public package is available as an artifact and manual transfer data."
+            python3 scripts/export_public_package.py
             exit 0
           fi
           export GH_TOKEN="$ZEBRA_REPO_TOKEN"

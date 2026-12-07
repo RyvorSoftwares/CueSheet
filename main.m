@@ -13,9 +13,10 @@ static NSMutableDictionary *NewSheet(NSString *name) { return [@{@"name":name,@"
 + (instancetype)shared;
 - (void)save;
 @end
+static CSStore *store;
+static dispatch_once_t once;
 @implementation CSStore
 + (instancetype)shared {
-    static CSStore *store; static dispatch_once_t once;
     dispatch_once(&once, ^{
         store=[CSStore new]; store.sheets=[NSMutableArray array];
         NSArray *saved=[[NSUserDefaults standardUserDefaults] arrayForKey:StoreKey];
