@@ -1,3 +1,9 @@
+## Version 1.6.0
+
+- Resume the last cue per show, including relaunch into an active show. Explicitly backing out leaves progress saved but returns to the library on next launch. Reordering preserves current cue identity; deleting the current cue advances to the following cue. Safe remote revisions preserve progress; ambiguous revisions are not auto-applied and require manual confirmation.
+- Tap the left third of show content to go back, right two thirds to advance. Explicit buttons remain, controls and scrolling do not advance cues.
+- App-wide saved dark/light palette (default dark). Library Filter / Sort → Appearance. iOS 9 system dialogs remain system styled. No saved show schema changes.
+
 # CueSheet
 
 An offline theatre cue-sheet manager for jailbroken iPads (iOS 9, ARMv7, rootful).

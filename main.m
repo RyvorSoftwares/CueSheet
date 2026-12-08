@@ -5,8 +5,41 @@
 #import <AVFoundation/AVFoundation.h>
 
 static NSString * const StoreKey = @"CueSheet.Library.v1";
-static UIColor *Ink(void) { return [UIColor colorWithRed:0.12 green:0.15 blue:0.19 alpha:1]; }
-static UIColor *Accent(void) { return [UIColor colorWithRed:0.14 green:0.48 blue:0.53 alpha:1]; }
+static NSString * const ThemeKey=@"CueSheet.Appearance.dark";
+static NSString * const ActiveShowKey=@"CueSheet.ActiveShow";
+static BOOL Dark(void){NSUserDefaults *d=[NSUserDefaults standardUserDefaults];return [d objectForKey:ThemeKey]?[d boolForKey:ThemeKey]:YES;}
+static UIColor *Ink(void){return Dark()?[UIColor colorWithWhite:.94 alpha:1]:[UIColor colorWithRed:.12 green:.15 blue:.19 alpha:1];}
+static UIColor *Muted(void){return Dark()?[UIColor colorWithWhite:.71 alpha:1]:[UIColor colorWithWhite:.35 alpha:1];}
+static UIColor *Accent(void){return Dark()?[UIColor colorWithRed:.49 green:.85 blue:.80 alpha:1]:[UIColor colorWithRed:.14 green:.48 blue:.53 alpha:1];}
+static UIColor *ActionFill(void){return [UIColor colorWithRed:.14 green:.43 blue:.48 alpha:1];}
+static UIColor *Canvas(void){return Dark()?[UIColor colorWithWhite:.075 alpha:1]:[UIColor colorWithWhite:.95 alpha:1];}
+static UIColor *Surface(void){return Dark()?[UIColor colorWithWhite:.125 alpha:1]:[UIColor whiteColor];}
+static UIColor *Raised(void){return Dark()?[UIColor colorWithWhite:.19 alpha:1]:[UIColor colorWithWhite:.89 alpha:1];}
+static UIColor *Border(void){return Dark()?[UIColor colorWithWhite:.28 alpha:1]:[UIColor colorWithWhite:.78 alpha:1];}
+static void ApplyChrome(UINavigationController *nav){
+    nav.navigationBar.barStyle=Dark()?UIBarStyleBlack:UIBarStyleDefault;nav.navigationBar.barTintColor=Surface();nav.navigationBar.tintColor=Accent();
+    nav.navigationBar.titleTextAttributes=@{NSForegroundColorAttributeName:Ink()};nav.toolbar.barStyle=Dark()?UIBarStyleBlack:UIBarStyleDefault;nav.toolbar.barTintColor=Surface();nav.toolbar.tintColor=Accent();nav.view.backgroundColor=Canvas();
+}
+static void ThemeField(UITextField *f){
+    f.keyboardAppearance=Dark()?UIKeyboardAppearanceDark:UIKeyboardAppearanceDefault;f.textColor=Ink();f.tintColor=Accent();
+    if(Dark()){f.borderStyle=UITextBorderStyleNone;f.backgroundColor=Surface();f.layer.cornerRadius=6;f.layer.borderWidth=1;f.layer.borderColor=Border().CGColor;f.leftView=[[UIView alloc] initWithFrame:CGRectMake(0,0,10,1)];f.leftViewMode=UITextFieldViewModeAlways;}
+    if(f.placeholder.length)f.attributedPlaceholder=[[NSAttributedString alloc] initWithString:f.placeholder attributes:@{NSForegroundColorAttributeName:Muted()}];
+}
+static void ThemeNotes(UITextView *v){v.backgroundColor=Surface();v.textColor=Ink();v.tintColor=Accent();v.keyboardAppearance=Dark()?UIKeyboardAppearanceDark:UIKeyboardAppearanceDefault;v.layer.borderWidth=1;v.layer.borderColor=Border().CGColor;}
+static void ThemeCell(UITableViewCell *c){
+    if(![c.reuseIdentifier isEqual:@"fold"])c.backgroundColor=Surface();
+    c.textLabel.textColor=Ink();c.detailTextLabel.textColor=Muted();c.tintColor=Accent();
+    UIView *selected=[UIView new];selected.backgroundColor=Raised();c.selectedBackgroundView=selected;
+}
+@interface CSThemedTable : UITableViewController
+@end
+@implementation CSThemedTable
+- (void)applyTheme{self.tableView.backgroundColor=Canvas();self.tableView.separatorColor=Border();self.tableView.indicatorStyle=Dark()?UIScrollViewIndicatorStyleWhite:UIScrollViewIndicatorStyleBlack;self.tableView.tintColor=Accent();ApplyChrome(self.navigationController);}
+- (void)viewDidLoad{[super viewDidLoad];[self applyTheme];}
+- (void)viewWillAppear:(BOOL)animated{[super viewWillAppear:animated];[self applyTheme];}
+- (void)tableView:(UITableView *)t willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)p{ThemeCell(cell);}
+- (void)tableView:(UITableView *)t willDisplayHeaderView:(UIView *)view forSection:(NSInteger)section{if([view isKindOfClass:[UITableViewHeaderFooterView class]]){UITableViewHeaderFooterView *h=(UITableViewHeaderFooterView *)view;h.tintColor=Canvas();h.contentView.backgroundColor=Canvas();h.textLabel.textColor=Muted();}}
+@end
 static NSString *Clean(NSString *s) { return [s stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] ?: @""; }
 static NSString * const BackupKey = @"CueSheet.Library.before1.1";
 static NSInteger Num(id value, NSInteger fallback) { NSInteger n=[value respondsToSelector:@selector(integerValue)]?[value integerValue]:fallback;return n>0?MIN(n,999):fallback; }
@@ -129,11 +162,11 @@ static NSString *ShowMetadata(NSDictionary *sheet){
 @implementation CSSetup
 - (void)add:(NSString *)title value:(NSString *)value placeholder:(NSString *)placeholder numeric:(BOOL)numeric {
     UILabel *l=[UILabel new];l.text=title;l.font=[UIFont boldSystemFontOfSize:14];l.textColor=Ink();[self.scroll addSubview:l];[self.labels addObject:l];
-    UITextField *f=[UITextField new];f.borderStyle=UITextBorderStyleRoundedRect;f.font=[UIFont systemFontOfSize:20];f.placeholder=placeholder;f.text=value;f.delegate=self;f.keyboardType=numeric?UIKeyboardTypeNumberPad:UIKeyboardTypeDefault;f.returnKeyType=UIReturnKeyDone;
+    UITextField *f=[UITextField new];f.borderStyle=UITextBorderStyleRoundedRect;f.font=[UIFont systemFontOfSize:20];f.placeholder=placeholder;f.text=value;f.delegate=self;f.keyboardType=numeric?UIKeyboardTypeNumberPad:UIKeyboardTypeDefault;f.returnKeyType=UIReturnKeyDone;ThemeField(f);
     [f addTarget:self action:@selector(changed) forControlEvents:UIControlEventEditingChanged];[f addTarget:self action:@selector(focus:) forControlEvents:UIControlEventEditingDidBegin];[self.scroll addSubview:f];[self.fields addObject:f];
 }
 - (void)viewDidLoad{
-    [super viewDidLoad];self.title=self.creating?@"New show":@"Show settings";self.view.backgroundColor=[UIColor groupTableViewBackgroundColor];
+    [super viewDidLoad];self.title=self.creating?@"New show":@"Show settings";self.view.backgroundColor=Canvas();ApplyChrome(self.navigationController);
     self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:self.creating?@"Create":@"Save" style:UIBarButtonItemStyleDone target:self action:@selector(save)];
     self.scroll=[[UIScrollView alloc] initWithFrame:self.view.bounds];self.scroll.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;self.scroll.alwaysBounceVertical=YES;self.scroll.keyboardDismissMode=UIScrollViewKeyboardDismissModeOnDrag;[self.view addSubview:self.scroll];
     self.fields=[NSMutableArray array];self.labels=[NSMutableArray array];self.heading=[UILabel new];self.heading.text=@"Show details";self.heading.font=[UIFont boldSystemFontOfSize:30];self.heading.textColor=Ink();[self.scroll addSubview:self.heading];
@@ -142,7 +175,7 @@ static NSString *ShowMetadata(NSDictionary *sheet){
     [self add:@"SHOW TYPE (OPTIONAL)" value:Str(self.sheet[@"showType"]) placeholder:@"e.g. Musical, Pantomime, Concert" numeric:NO];
     [self add:@"POSITION TYPE" value:self.creating?@"":PositionType(self.sheet) placeholder:@"e.g. Follow Spot" numeric:NO];
     [self add:@"QUANTITY" value:self.creating?@"":[NSString stringWithFormat:@"%ld",(long)PositionCount(self.sheet)] placeholder:@"Enter quantity (1–24)" numeric:YES];
-    self.hint=[UILabel new];self.hint.font=[UIFont systemFontOfSize:15];self.hint.textColor=[UIColor darkGrayColor];self.hint.numberOfLines=0;self.hint.text=self.creating?@"Creation date is recorded automatically when you create the show.": [@"Created: " stringByAppendingString:CreatedLabel(self.sheet)];[self.scroll addSubview:self.hint];
+    self.hint=[UILabel new];self.hint.font=[UIFont systemFontOfSize:15];self.hint.textColor=Muted();self.hint.numberOfLines=0;self.hint.text=self.creating?@"Creation date is recorded automatically when you create the show.": [@"Created: " stringByAppendingString:CreatedLabel(self.sheet)];[self.scroll addSubview:self.hint];
     self.preview=[UILabel new];self.preview.numberOfLines=0;self.preview.font=[UIFont systemFontOfSize:18];self.preview.textColor=Accent();[self.scroll addSubview:self.preview];[self changed];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(keyboard:) name:UIKeyboardWillChangeFrameNotification object:nil];
 }
@@ -197,12 +230,12 @@ static void ConfigureSheet(UIViewController *vc,NSMutableDictionary *sheet,BOOL 
 @end
 @implementation CSEditor
 - (UITextField *)field:(NSString *)placeholder value:(NSString *)value numeric:(BOOL)numeric {
-    UITextField *f=[UITextField new];f.borderStyle=UITextBorderStyleRoundedRect;f.font=[UIFont systemFontOfSize:19];f.delegate=self;f.placeholder=placeholder;f.text=value;f.keyboardType=numeric?UIKeyboardTypeNumberPad:UIKeyboardTypeDefault;f.autocapitalizationType=UITextAutocapitalizationTypeSentences;[f addTarget:self action:@selector(focus:) forControlEvents:UIControlEventEditingDidBegin];return f;
+    UITextField *f=[UITextField new];f.borderStyle=UITextBorderStyleRoundedRect;f.font=[UIFont systemFontOfSize:19];f.delegate=self;f.placeholder=placeholder;f.text=value;f.keyboardType=numeric?UIKeyboardTypeNumberPad:UIKeyboardTypeDefault;f.autocapitalizationType=UITextAutocapitalizationTypeSentences;ThemeField(f);[f addTarget:self action:@selector(focus:) forControlEvents:UIControlEventEditingDidBegin];return f;
 }
-- (UITextView *)notes:(NSString *)value {UITextView *v=[UITextView new];v.font=[UIFont systemFontOfSize:19];v.text=value;v.layer.cornerRadius=6;return v;}
-- (void)addField:(UIView *)field label:(NSString *)label {UILabel *l=[UILabel new];l.text=label;l.font=[UIFont boldSystemFontOfSize:13];l.textColor=[UIColor darkGrayColor];l.numberOfLines=2;[self.scroll addSubview:l];[self.scroll addSubview:field];[self.labels addObject:l];[self.fields addObject:field];}
+- (UITextView *)notes:(NSString *)value {UITextView *v=[UITextView new];v.font=[UIFont systemFontOfSize:19];v.text=value;v.layer.cornerRadius=6;ThemeNotes(v);return v;}
+- (void)addField:(UIView *)field label:(NSString *)label {UILabel *l=[UILabel new];l.text=label;l.font=[UIFont boldSystemFontOfSize:13];l.textColor=Muted();l.numberOfLines=2;[self.scroll addSubview:l];[self.scroll addSubview:field];[self.labels addObject:l];[self.fields addObject:field];}
 - (void)viewDidLoad {
-    [super viewDidLoad];self.title=self.cue?@"Edit cue":@"New cue";self.view.backgroundColor=[UIColor groupTableViewBackgroundColor];
+    [super viewDidLoad];self.title=self.cue?@"Edit cue":@"New cue";self.view.backgroundColor=Canvas();
     self.navigationItem.leftBarButtonItem=[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemCancel target:self action:@selector(cancel)];
     self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemSave target:self action:@selector(save)];
     self.scroll=[[UIScrollView alloc] initWithFrame:self.view.bounds];self.scroll.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;self.scroll.alwaysBounceVertical=YES;self.scroll.keyboardDismissMode=UIScrollViewKeyboardDismissModeOnDrag;[self.view addSubview:self.scroll];self.fields=[NSMutableArray array];self.labels=[NSMutableArray array];
@@ -259,7 +292,7 @@ static void ConfigureSheet(UIViewController *vc,NSMutableDictionary *sheet,BOOL 
 }
 @end
 
-@interface CSJump : UITableViewController
+@interface CSJump : CSThemedTable
 @property(nonatomic,strong) NSArray *cues;
 @property(nonatomic,strong) NSDictionary *sheet;
 @property(nonatomic,copy) void (^selected)(NSInteger);
@@ -273,7 +306,7 @@ static void ConfigureSheet(UIViewController *vc,NSMutableDictionary *sheet,BOOL 
 - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)p{NSInteger i=[self.starts[p.row] integerValue];void (^selected)(NSInteger)=self.selected;[self dismissViewControllerAnimated:YES completion:^{if(selected)selected(i);}];}
 @end
 
-@interface CSShow : UIViewController
+@interface CSShow : UIViewController <UIGestureRecognizerDelegate>
 @property(nonatomic,strong) NSMutableDictionary *sheet;
 @property(nonatomic,strong) UILabel *counter;
 @property(nonatomic,strong) UILabel *sectionLabel;
@@ -287,20 +320,39 @@ static void ConfigureSheet(UIViewController *vc,NSMutableDictionary *sheet,BOOL 
 @property(nonatomic,assign) BOOL oldIdle;
 @end
 @implementation CSShow
-- (UITextView *)panel {UITextView *v=[UITextView new];v.backgroundColor=[UIColor colorWithWhite:0.13 alpha:1];v.layer.cornerRadius=8;v.editable=NO;v.selectable=NO;v.textContainerInset=UIEdgeInsetsMake(16,12,16,12);[self.view addSubview:v];return v;}
+- (UITextView *)panel {UITextView *v=[UITextView new];v.backgroundColor=Surface();v.indicatorStyle=Dark()?UIScrollViewIndicatorStyleWhite:UIScrollViewIndicatorStyleBlack;v.layer.cornerRadius=8;v.editable=NO;v.selectable=NO;v.textContainerInset=UIEdgeInsetsMake(16,12,16,12);[self.view addSubview:v];return v;}
 - (UILabel *)label:(CGFloat)size color:(UIColor *)color {UILabel *l=[UILabel new];l.textColor=color;l.font=[UIFont boldSystemFontOfSize:size];l.textAlignment=NSTextAlignmentCenter;l.adjustsFontSizeToFitWidth=YES;[self.view addSubview:l];return l;}
 - (void)viewDidLoad {
-    [super viewDidLoad];self.title=self.sheet[@"name"];self.view.backgroundColor=[UIColor colorWithWhite:0.07 alpha:1];
-    self.sectionLabel=[self label:20 color:[UIColor lightGrayColor]];self.counter=[self label:26 color:[UIColor colorWithRed:0.49 green:0.85 blue:0.80 alpha:1]];
-    self.positionButton=[self button:@"Your position" action:@selector(choosePosition) color:Accent()];self.positionButton.titleLabel.font=[UIFont boldSystemFontOfSize:16];self.positionButton.titleLabel.adjustsFontSizeToFitWidth=YES;self.positionButton.titleLabel.minimumScaleFactor=.55;
-    self.otherToggle=[self button:@"Other spot" action:@selector(toggleOther) color:[UIColor colorWithWhite:0.22 alpha:1]];self.otherToggle.titleLabel.font=[UIFont systemFontOfSize:15];
-    self.triggerBody=[self panel];self.triggerBody.backgroundColor=[UIColor colorWithWhite:0.19 alpha:1];self.triggerBody.textContainerInset=UIEdgeInsetsMake(10,12,10,12);self.body=[self panel];self.otherBody=[self panel];self.previous=[self button:@"Previous" action:@selector(back) color:[UIColor colorWithWhite:0.22 alpha:1]];self.next=[self button:@"GO / Next" action:@selector(advance) color:Accent()];
+    [super viewDidLoad];self.title=self.sheet[@"name"];self.view.backgroundColor=Canvas();
+    self.sectionLabel=[self label:20 color:Muted()];self.counter=[self label:26 color:Accent()];
+    self.positionButton=[self button:@"Your position" action:@selector(choosePosition) color:ActionFill()];self.positionButton.titleLabel.font=[UIFont boldSystemFontOfSize:16];self.positionButton.titleLabel.adjustsFontSizeToFitWidth=YES;self.positionButton.titleLabel.minimumScaleFactor=.55;
+    self.otherToggle=[self button:@"Other spot" action:@selector(toggleOther) color:Raised()];self.otherToggle.titleLabel.font=[UIFont systemFontOfSize:15];
+    self.triggerBody=[self panel];self.triggerBody.backgroundColor=Raised();self.triggerBody.textContainerInset=UIEdgeInsetsMake(10,12,10,12);self.body=[self panel];self.otherBody=[self panel];self.previous=[self button:@"Previous" action:@selector(back) color:Raised()];self.next=[self button:@"GO / Next" action:@selector(advance) color:ActionFill()];
     self.navigationItem.rightBarButtonItems=@[[[UIBarButtonItem alloc] initWithTitle:@"Jump" style:UIBarButtonItemStylePlain target:self action:@selector(jump)],[[UIBarButtonItem alloc] initWithTitle:@"Restart" style:UIBarButtonItemStylePlain target:self action:@selector(restart)]];
+    UITapGestureRecognizer *tap=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapCue:)];
+    tap.delegate=self;tap.numberOfTapsRequired=1;tap.numberOfTouchesRequired=1;tap.cancelsTouchesInView=YES;
+    // Do not turn vertical scrolling of long instructions into cue advances.
+    for(UITextView *panel in @[self.body,self.otherBody,self.triggerBody])[tap requireGestureRecognizerToFail:panel.panGestureRecognizer];
+    [self.view addGestureRecognizer:tap];
+    self.previous.accessibilityHint=@"Previous cue. You can also tap the left third of the show.";
+    self.next.accessibilityHint=@"Next cue. You can also tap the right two thirds of the show.";
     [self render];
 }
-- (UIButton *)button:(NSString *)title action:(SEL)action color:(UIColor *)color {UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];[b setTitle:title forState:UIControlStateNormal];[b setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];[b setTitleColor:[UIColor grayColor] forState:UIControlStateDisabled];b.titleLabel.font=[UIFont boldSystemFontOfSize:23];b.backgroundColor=color;b.layer.cornerRadius=8;[b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];[self.view addSubview:b];return b;}
-- (void)viewWillAppear:(BOOL)animated {[super viewWillAppear:animated];self.oldIdle=[UIApplication sharedApplication].idleTimerDisabled;[UIApplication sharedApplication].idleTimerDisabled=YES;self.navigationController.navigationBar.barStyle=UIBarStyleBlack;self.navigationController.navigationBar.tintColor=[UIColor whiteColor];}
-- (void)viewWillDisappear:(BOOL)animated {[super viewWillDisappear:animated];[UIApplication sharedApplication].idleTimerDisabled=self.oldIdle;self.navigationController.navigationBar.barStyle=UIBarStyleDefault;self.navigationController.navigationBar.tintColor=Accent();}
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)recognizer shouldReceiveTouch:(UITouch *)touch{
+    for(UIView *v=touch.view;v&&v!=self.view;v=v.superview)if([v isKindOfClass:[UIControl class]]||[v isKindOfClass:[UINavigationBar class]]||[v isKindOfClass:[UIToolbar class]])return NO;
+    return self.presentedViewController==nil;
+}
+- (void)tapCue:(UITapGestureRecognizer *)tap{
+    if(tap.state!=UIGestureRecognizerStateRecognized||self.presentedViewController)return;
+    CGPoint point=[tap locationInView:self.view];
+    if(point.x<self.view.bounds.size.width/3.0){if(self.previous.enabled)[self back];}
+    else if(self.next.enabled)[self advance];
+}
+- (UIButton *)button:(NSString *)title action:(SEL)action color:(UIColor *)color {UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];[b setTitle:title forState:UIControlStateNormal];[b setTitleColor:[color isEqual:Raised()]?Ink():[UIColor whiteColor] forState:UIControlStateNormal];[b setTitleColor:Muted() forState:UIControlStateDisabled];b.titleLabel.font=[UIFont boldSystemFontOfSize:23];b.backgroundColor=color;b.layer.cornerRadius=8;[b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];[self.view addSubview:b];return b;}
+- (void)viewWillAppear:(BOOL)animated {[super viewWillAppear:animated];self.oldIdle=[UIApplication sharedApplication].idleTimerDisabled;[UIApplication sharedApplication].idleTimerDisabled=YES;ApplyChrome(self.navigationController);}
+- (void)viewDidAppear:(BOOL)animated{[super viewDidAppear:animated];NSUserDefaults *d=[NSUserDefaults standardUserDefaults];[d setObject:self.sheet[@"syncID"] forKey:ActiveShowKey];[[CSStore shared] save];}
+- (void)viewWillDisappear:(BOOL)animated {[super viewWillDisappear:animated];[UIApplication sharedApplication].idleTimerDisabled=self.oldIdle;[[CSStore shared] save];}
+- (void)didMoveToParentViewController:(UIViewController *)parent{[super didMoveToParentViewController:parent];if(!parent){NSUserDefaults *d=[NSUserDefaults standardUserDefaults];if([[d stringForKey:ActiveShowKey] isEqual:self.sheet[@"syncID"]]){[d removeObjectForKey:ActiveShowKey];[d synchronize];}}}
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];CGFloat w=self.view.bounds.size.width,h=self.view.bounds.size.height,top=self.topLayoutGuide.length,bottom=self.bottomLayoutGuide.length,pad=16,bh=64;
     self.sectionLabel.frame=CGRectMake(pad,top+6,w-2*pad,27);self.counter.frame=CGRectMake(pad,top+34,w-2*pad,34);
@@ -315,7 +367,7 @@ static void ConfigureSheet(UIViewController *vc,NSMutableDictionary *sheet,BOOL 
     CGFloat bw=(w-3*pad)/2;self.previous.frame=CGRectMake(pad,h-bottom-bh-pad,bw,bh);self.next.frame=CGRectMake(2*pad+bw,h-bottom-bh-pad,bw,bh);
 }
 - (NSAttributedString *)panelText:(NSArray *)cues position:(NSInteger)p spot:(NSInteger)spot primary:(BOOL)primary {
-    NSMutableAttributedString *text=[NSMutableAttributedString new];UIColor *white=[UIColor whiteColor],*muted=[UIColor lightGrayColor],*teal=[UIColor colorWithRed:.49 green:.85 blue:.80 alpha:1];
+    NSMutableAttributedString *text=[NSMutableAttributedString new];UIColor *white=Ink(),*muted=Muted(),*teal=Accent();
     void (^line)(NSString *,CGFloat,UIColor *,BOOL)=^(NSString *s,CGFloat size,UIColor *color,BOOL bold){[text appendAttributedString:[[NSAttributedString alloc] initWithString:s attributes:@{NSFontAttributeName:bold?[UIFont boldSystemFontOfSize:size]:[UIFont systemFontOfSize:size],NSForegroundColorAttributeName:color}]];};
     line([[NSString stringWithFormat:@"%@ %@\n\n",primary?@"YOUR":@"OTHER",PositionName(self.sheet,spot)] uppercaseString],18,primary?teal:muted,YES);
     NSInteger n=cues.count;if(p>=n){line(n?@"Show complete.":@"No cues.",28,white,YES);return text;}
@@ -332,12 +384,12 @@ static void ConfigureSheet(UIViewController *vc,NSMutableDictionary *sheet,BOOL 
     self.sectionLabel.text=p<n?SectionName(cues[p]):@" ";self.counter.text=p<n?[NSString stringWithFormat:@"CUE %ld OF %ld",(long)p+1,(long)n]:(n?@"SHOW COMPLETE":@"NO CUES");
     NSString *trigger=p<n?Str(cues[p][@"trigger"]):@"";
     self.triggerBody.hidden=!trigger.length;
-    NSMutableAttributedString *triggerText=[[NSMutableAttributedString alloc] initWithString:@"SHARED TRIGGER / STANDBY\n" attributes:@{NSFontAttributeName:[UIFont boldSystemFontOfSize:14],NSForegroundColorAttributeName:[UIColor colorWithRed:.49 green:.85 blue:.80 alpha:1]}];
-    [triggerText appendAttributedString:[[NSAttributedString alloc] initWithString:trigger attributes:@{NSFontAttributeName:[UIFont boldSystemFontOfSize:26],NSForegroundColorAttributeName:[UIColor whiteColor]}]];
+    NSMutableAttributedString *triggerText=[[NSMutableAttributedString alloc] initWithString:@"SHARED TRIGGER / STANDBY\n" attributes:@{NSFontAttributeName:[UIFont boldSystemFontOfSize:14],NSForegroundColorAttributeName:Accent()}];
+    [triggerText appendAttributedString:[[NSAttributedString alloc] initWithString:trigger attributes:@{NSFontAttributeName:[UIFont boldSystemFontOfSize:26],NSForegroundColorAttributeName:Ink()}]];
     self.triggerBody.attributedText=triggerText;[self.triggerBody setContentOffset:CGPointZero animated:NO];
     self.body.attributedText=[self panelText:cues position:p spot:spot primary:YES];
     NSMutableAttributedString *others=[NSMutableAttributedString new];
-    for(NSInteger i=1;i<=PositionCount(self.sheet);i++){if(i==spot)continue;if(others.length)[others appendAttributedString:[[NSAttributedString alloc] initWithString:@"\n\n────────────────\n\n" attributes:@{NSFontAttributeName:[UIFont systemFontOfSize:15],NSForegroundColorAttributeName:[UIColor grayColor]}]];[others appendAttributedString:[self panelText:cues position:p spot:i primary:NO]];}
+    for(NSInteger i=1;i<=PositionCount(self.sheet);i++){if(i==spot)continue;if(others.length)[others appendAttributedString:[[NSAttributedString alloc] initWithString:@"\n\n────────────────\n\n" attributes:@{NSFontAttributeName:[UIFont systemFontOfSize:15],NSForegroundColorAttributeName:Muted()}]];[others appendAttributedString:[self panelText:cues position:p spot:i primary:NO]];}
     self.otherBody.attributedText=others;
     self.otherToggle.hidden=PositionCount(self.sheet)==1;
     self.otherBody.hidden=self.otherToggle.hidden||![self.sheet[@"showOther"] boolValue];
@@ -354,7 +406,7 @@ static void ConfigureSheet(UIViewController *vc,NSMutableDictionary *sheet,BOOL 
 - (void)back {self.sheet[@"position"]=@(MAX(0,[self.sheet[@"position"] integerValue]-1));[self render];}
 - (void)advance {self.sheet[@"position"]=@(MIN((NSInteger)[self.sheet[@"cues"] count],[self.sheet[@"position"] integerValue]+1));[self render];}
 - (void)restart {Confirm(self,@"Restart show?",@"This returns to Cue 1.",^{self.sheet[@"position"]=@0;[self render];});}
-- (void)jump {CSJump *v=[[CSJump alloc] initWithStyle:UITableViewStylePlain];v.cues=self.sheet[@"cues"];v.sheet=self.sheet;__weak CSShow *weakSelf=self;v.selected=^(NSInteger i){CSShow *s=weakSelf;if(s){s.sheet[@"position"]=@(i);[s render];}};UINavigationController *nav=[[UINavigationController alloc] initWithRootViewController:v];nav.modalPresentationStyle=UIModalPresentationFormSheet;[self presentViewController:nav animated:YES completion:nil];}
+- (void)jump {CSJump *v=[[CSJump alloc] initWithStyle:UITableViewStylePlain];v.cues=self.sheet[@"cues"];v.sheet=self.sheet;__weak CSShow *weakSelf=self;v.selected=^(NSInteger i){CSShow *s=weakSelf;if(s){s.sheet[@"position"]=@(i);[s render];}};UINavigationController *nav=[[UINavigationController alloc] initWithRootViewController:v];nav.modalPresentationStyle=UIModalPresentationFormSheet;ApplyChrome(nav);[self presentViewController:nav animated:YES completion:nil];}
 @end
 
 static NSAttributedString *CueRowText(NSDictionary *cue,NSInteger number,NSDictionary *sheet) {
@@ -369,7 +421,7 @@ static NSAttributedString *CueRowText(NSDictionary *cue,NSInteger number,NSDicti
     for(NSInteger spot=1;spot<=PositionCount(sheet);spot++){
         NSString *action=SpotTitle(cue,spot),*notes=SpotNotes(cue,spot);
         if(action.length)append([NSString stringWithFormat:@"%@ · %@",PositionName(sheet,spot),action],18,Ink(),YES);
-        if(notes.length)append([NSString stringWithFormat:@"%@ notes · %@",PositionName(sheet,spot),notes],16,[UIColor darkGrayColor],NO);
+        if(notes.length)append([NSString stringWithFormat:@"%@ notes · %@",PositionName(sheet,spot),notes],16,Muted(),NO);
     }
     return text;
 }
@@ -390,7 +442,7 @@ static CGFloat CueTextHeight(NSAttributedString *text,CGFloat width){
 - (void)layoutSubviews{[super layoutSubviews];CGFloat width=MAX(40,CueTextWidth(self.tableWidth,self.cueEditing)-24);self.fullLabel.frame=CGRectMake(36,10,width,MAX(0,self.contentView.bounds.size.height-20));}
 @end
 
-@interface CSCues : UITableViewController
+@interface CSCues : CSThemedTable
 @property(nonatomic,strong) NSMutableDictionary *sheet;
 @property(nonatomic,strong) NSMutableArray *starts;
 @property(nonatomic,strong) NSMutableArray *groups;
@@ -424,7 +476,7 @@ static CGFloat CueTextHeight(NSAttributedString *text,CGFloat width){
         [self.groups addObject:rows];i=actEnd;
     }
 }
-- (void)refresh {[self buildGroups];[self.tableView reloadData];((UIBarButtonItem *)self.toolbarItems.lastObject).enabled=self.cues.count>0;UILabel *empty=[UILabel new];empty.text=@"No cues yet. Tap + to add Cue 1.";empty.textAlignment=NSTextAlignmentCenter;empty.textColor=[UIColor grayColor];empty.numberOfLines=0;self.tableView.backgroundView=self.cues.count?nil:empty;}
+- (void)refresh {[self buildGroups];[self.tableView reloadData];UIBarButtonItem *show=self.toolbarItems.lastObject;show.enabled=self.cues.count>0;NSInteger p=[self.sheet[@"position"] integerValue];show.title=p>0&&p<(NSInteger)self.cues.count?[NSString stringWithFormat:@"Resume cue %ld",(long)p+1]:p>0&&p==(NSInteger)self.cues.count?@"Show complete":@"Show mode";UILabel *empty=[UILabel new];empty.text=@"No cues yet. Tap + to add Cue 1.";empty.textAlignment=NSTextAlignmentCenter;empty.textColor=Muted();empty.numberOfLines=0;self.tableView.backgroundView=self.cues.count?nil:empty;}
 - (void)settings{
     ConfigureSheet(self,self.sheet,NO,^{self.title=self.sheet[@"name"];[[CSStore shared] save];[self refresh];});
 }
@@ -451,7 +503,7 @@ static CGFloat CueTextHeight(NSAttributedString *text,CGFloat width){
         NSUInteger newPosition=current?[s.cues indexOfObjectIdenticalTo:current]:NSNotFound;s.sheet[@"position"]=@(newPosition!=NSNotFound?newPosition:MIN(MAX(0,oldPosition),(NSInteger)s.cues.count));
         [[CSStore shared] save];[s refresh];
     };
-    UINavigationController *nav=[[UINavigationController alloc] initWithRootViewController:vc];nav.modalPresentationStyle=UIModalPresentationFormSheet;nav.navigationBar.tintColor=Accent();[self presentViewController:nav animated:YES completion:nil];
+    UINavigationController *nav=[[UINavigationController alloc] initWithRootViewController:vc];nav.modalPresentationStyle=UIModalPresentationFormSheet;ApplyChrome(nav);[self presentViewController:nav animated:YES completion:nil];
 }
 - (void)saveFolds{self.sheet[@"collapsedActs"]=self.closedActs.allObjects;self.sheet[@"collapsedScenes"]=self.closedScenes.allObjects;[[CSStore shared] save];}
 - (NSDictionary *)row:(NSIndexPath *)p{return self.groups[p.section][p.row];}
@@ -469,10 +521,10 @@ static CGFloat CueTextHeight(NSAttributedString *text,CGFloat width){
     if(![self isCue:path]){
         UITableViewCell *cell=[t dequeueReusableCellWithIdentifier:@"fold"];if(!cell)cell=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:@"fold"];
         BOOL act=[row[@"kind"] isEqual:@"act"],closed=[row[@"closed"] boolValue];NSDictionary *cue=self.cues[i];
-        cell.backgroundColor=act?[UIColor colorWithWhite:.88 alpha:1]:[UIColor colorWithWhite:.95 alpha:1];
+        cell.backgroundColor=act?Raised():Canvas();
         cell.textLabel.font=[UIFont boldSystemFontOfSize:act?20:17];cell.textLabel.textColor=Ink();cell.indentationLevel=act?0:1;cell.indentationWidth=20;
         cell.textLabel.text=[NSString stringWithFormat:@"%@  %@ %ld",closed?@"▸":@"▾",act?@"Act":@"Scene",(long)(act?Act(cue):Scene(cue))];
-        cell.detailTextLabel.text=[NSString stringWithFormat:@"%@ cues",row[@"count"]];cell.detailTextLabel.textColor=[UIColor darkGrayColor];return cell;
+        cell.detailTextLabel.text=[NSString stringWithFormat:@"%@ cues",row[@"count"]];cell.detailTextLabel.textColor=Muted();return cell;
     }
     CSFullCueCell *c=[t dequeueReusableCellWithIdentifier:@"fullCue"];if(!c)c=[[CSFullCueCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"fullCue"];
     c.fullLabel.attributedText=CueRowText(self.cues[i],i+1,self.sheet);c.tableWidth=t.bounds.size.width;c.cueEditing=self.isEditing;[c setNeedsLayout];return c;
@@ -498,10 +550,10 @@ static CGFloat CueTextHeight(NSAttributedString *text,CGFloat width){
 }
 - (void)tableView:(UITableView *)t moveRowAtIndexPath:(NSIndexPath *)from toIndexPath:(NSIndexPath *)to{
     if(![self isCue:from]||![self isCue:to]||![[self row:from][@"key"] isEqual:[self row:to][@"key"]]){[self refresh];return;}
-    NSInteger a=[self global:from],b=[self global:to];id cue=self.cues[a];[self.cues removeObjectAtIndex:a];[self.cues insertObject:cue atIndex:b];self.sheet[@"position"]=@0;[[CSStore shared] save];[self buildGroups];dispatch_async(dispatch_get_main_queue(),^{[t reloadData];});
+    NSInteger a=[self global:from],b=[self global:to],old=[self.sheet[@"position"] integerValue];id current=old>=0&&old<(NSInteger)self.cues.count?self.cues[old]:nil;id cue=self.cues[a];[self.cues removeObjectAtIndex:a];[self.cues insertObject:cue atIndex:b];self.sheet[@"position"]=@(current?[self.cues indexOfObjectIdenticalTo:current]:self.cues.count);[[CSStore shared] save];[self buildGroups];dispatch_async(dispatch_get_main_queue(),^{[t reloadData];});
 }
 - (void)tableView:(UITableView *)t commitEditingStyle:(UITableViewCellEditingStyle)style forRowAtIndexPath:(NSIndexPath *)p{
-    if(style==UITableViewCellEditingStyleDelete&&[self isCue:p]){NSInteger i=[self global:p];id cue=self.cues[i];Confirm(self,@"Delete cue?",@"Remaining cues will be renumbered and show progress reset.",^{NSUInteger at=[self.cues indexOfObjectIdenticalTo:cue];if(at!=NSNotFound){[self.cues removeObjectAtIndex:at];self.sheet[@"position"]=@0;[[CSStore shared] save];[self refresh];}});}
+    if(style==UITableViewCellEditingStyleDelete&&[self isCue:p]){NSInteger i=[self global:p];id cue=self.cues[i];Confirm(self,@"Delete cue?",@"Remaining cues will be renumbered. If you remove the current cue, the next cue becomes current.",^{NSUInteger at=[self.cues indexOfObjectIdenticalTo:cue];if(at!=NSNotFound){NSInteger old=[self.sheet[@"position"] integerValue];[self.cues removeObjectAtIndex:at];self.sheet[@"position"]=@(MIN((NSInteger)self.cues.count,MAX(0,old-(at<(NSUInteger)old?1:0))));[[CSStore shared] save];[self refresh];}});}
 }
 @end
 
@@ -534,8 +586,19 @@ static NSMutableDictionary *LocalSheet(NSString *identifier){
 }
 static BOOL DirtySheet(NSDictionary *sheet){return ![sheet[@"syncBaseline"] isEqual:WireShow(sheet)];}
 static BOOL LinkedSheet(NSDictionary *sheet,NSString *server){return [sheet[@"syncServer"] isEqual:server]&&[sheet[@"syncRevision"] integerValue]>0;}
+static NSInteger RemoteResumePosition(NSDictionary *local,NSDictionary *record){
+    if(!local)return 0;NSArray *old=local[@"cues"],*next=record[@"show"][@"cues"];NSInteger p=MAX(0,MIN([local[@"position"] integerValue],(NSInteger)old.count));
+    if([old isEqual:next])return p;
+    if(p==0)return 0;
+    if(p==(NSInteger)old.count)return -1;
+    NSDictionary *current=old[p];NSInteger found=-1,oldMatches=0;
+    for(NSDictionary *c in old)if([c isEqual:current])oldMatches++;
+    if(oldMatches!=1)return -1;
+    for(NSInteger i=0;i<(NSInteger)next.count;i++)if([next[i] isEqual:current]){if(found>=0)return -1;found=i;}
+    return found;
+}
 static void ApplyRecord(NSDictionary *record,NSString *server,NSMutableDictionary *local,BOOL preserveCopy){
-    NSDictionary *wire=record[@"show"];BOOL existing=local!=nil;
+    NSDictionary *wire=record[@"show"];BOOL existing=local!=nil;NSInteger resume=RemoteResumePosition(local,record);
     if(preserveCopy&&existing){NSMutableDictionary *copy=[local mutableCopy];copy[@"name"]=[Str(local[@"name"]) stringByAppendingString:@" (local copy)"];copy[@"syncID"]=[[NSUUID UUID] UUIDString].lowercaseString;[copy removeObjectForKey:@"syncServer"];[copy removeObjectForKey:@"syncRevision"];[copy removeObjectForKey:@"syncBaseline"];
         NSMutableArray *cues=[NSMutableArray array];for(NSDictionary *c in local[@"cues"])[cues addObject:NormalizeCue(c,2)];copy[@"cues"]=cues;[[CSStore shared].sheets addObject:copy];}
     if(!local)local=NewSheet(wire[@"name"]);
@@ -543,8 +606,8 @@ static void ApplyRecord(NSDictionary *record,NSString *server,NSMutableDictionar
     if(wire[@"createdAt"])local[@"createdAt"]=[NSDate dateWithTimeIntervalSince1970:[wire[@"createdAt"] doubleValue]];else [local removeObjectForKey:@"createdAt"];
     NSMutableArray *cues=[NSMutableArray array];for(NSDictionary *c in wire[@"cues"])[cues addObject:NormalizeCue(c,2)];local[@"cues"]=cues;
     local[@"syncID"]=record[@"id"];local[@"syncServer"]=server;local[@"syncRevision"]=record[@"revision"];local[@"syncBaseline"]=WireShow(local);local[@"mySpot"]=@(SelectedPosition(local));
-    // Revisions can reorder cues. Reset progress only when the actual cue timeline changed; never while show mode is open.
-    local[@"position"]=@0;
+    // Retain a verified current cue; manual downloads can explicitly reset ambiguous progress.
+    local[@"position"]=@(MAX(0,resume));
     if(!existing)[[CSStore shared].sheets addObject:local];[[CSStore shared] save];
 }
 static void MarkPublished(NSMutableDictionary *sheet,NSDictionary *record,NSString *server){
@@ -638,7 +701,7 @@ static NSDictionary *DecodePairing(NSString *input){
 }
 @end
 
-@interface CSCompanion : UITableViewController
+@interface CSCompanion : CSThemedTable
 @property(nonatomic,strong) NSArray *remote;
 @property(nonatomic,strong) NSString *server;
 @property(nonatomic,assign) BOOL busy;
@@ -650,7 +713,7 @@ static NSDictionary *DecodePairing(NSString *input){
     [super viewDidLoad];self.title=@"Laptop companion";self.remote=@[];self.tableView.rowHeight=68;
     self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:@"Refresh" style:UIBarButtonItemStylePlain target:self action:@selector(fetch)];
     UIView *header=[[UIView alloc] initWithFrame:CGRectMake(0,0,self.tableView.bounds.size.width,100)];
-    self.status=[[UILabel alloc] initWithFrame:CGRectMake(16,8,header.bounds.size.width-32,84)];self.status.autoresizingMask=UIViewAutoresizingFlexibleWidth;self.status.numberOfLines=0;self.status.font=[UIFont systemFontOfSize:15];self.status.textColor=[UIColor darkGrayColor];self.status.text=@"Scan the laptop QR code or enter its pairing code. Tap a laptop show to download; tap an iPad show to publish. Auto-refresh runs only in the library.";[header addSubview:self.status];self.tableView.tableHeaderView=header;
+    self.status=[[UILabel alloc] initWithFrame:CGRectMake(16,8,header.bounds.size.width-32,84)];self.status.autoresizingMask=UIViewAutoresizingFlexibleWidth;self.status.numberOfLines=0;self.status.font=[UIFont systemFontOfSize:15];self.status.textColor=Muted();self.status.text=@"Scan the laptop QR code or enter its pairing code. Tap a laptop show to download; tap an iPad show to publish. Auto-refresh runs only in the library.";[header addSubview:self.status];self.tableView.tableHeaderView=header;
     if(PairToken().length&&CompanionURL(PairAddress()))[self fetch];
 }
 - (void)viewWillAppear:(BOOL)animated{[super viewWillAppear:animated];[self.navigationController setToolbarHidden:YES animated:animated];}
@@ -660,7 +723,7 @@ static NSDictionary *DecodePairing(NSString *input){
 }
 - (void)acceptCode:(NSString *)code{NSDictionary *p=DecodePairing(code);if(!p){Alert(self,@"Invalid pairing code",@"Copy the entire CS1- code from the laptop, or scan its QR.");return;}[self connectAddress:p[@"address"] key:p[@"key"]];}
 - (void)scanPair{
-    CSPairScanner *v=[CSPairScanner new];__weak CSCompanion *weakSelf=self;v.selected=^(NSString *code){[weakSelf acceptCode:code];};UINavigationController *nav=[[UINavigationController alloc] initWithRootViewController:v];nav.modalPresentationStyle=UIModalPresentationFullScreen;[self presentViewController:nav animated:YES completion:nil];
+    CSPairScanner *v=[CSPairScanner new];__weak CSCompanion *weakSelf=self;v.selected=^(NSString *code){[weakSelf acceptCode:code];};UINavigationController *nav=[[UINavigationController alloc] initWithRootViewController:v];nav.modalPresentationStyle=UIModalPresentationFullScreen;ApplyChrome(nav);[self presentViewController:nav animated:YES completion:nil];
 }
 - (void)enterCode{
     UIAlertController *a=[UIAlertController alertControllerWithTitle:@"Enter pairing code" message:@"Copy or type the CS1- code from the desktop companion." preferredStyle:UIAlertControllerStyleAlert];
@@ -710,7 +773,7 @@ static NSDictionary *DecodePairing(NSString *input){
         if(!local){ApplyRecord(r,server,nil,NO);[self fetch];return;}
         if(LinkedSheet(local,server)&&[local[@"syncRevision"] integerValue]==[r[@"revision"] integerValue]&&!DirtySheet(local)){Alert(self,@"Up to date",@"This show is already on the iPad.");return;}
         BOOL preserve=DirtySheet(local)||!LinkedSheet(local,server);
-        Confirm(self,@"Download laptop revision?",preserve?@"Your current iPad version will be kept as a separate local copy. The linked version will be replaced and its show progress reset.":@"The laptop version will replace this linked show and reset its show progress.",^{ApplyRecord(r,server,local,preserve);[self fetch];});
+        Confirm(self,@"Download laptop revision?",preserve?@"Your current iPad version will be kept as a separate local copy. The linked version will be replaced. Progress is retained if the current cue can be matched; otherwise it returns to Cue 1.":@"The laptop version will replace this linked show. Progress is retained if the current cue can be matched; otherwise it returns to Cue 1.",^{ApplyRecord(r,server,local,preserve);[self fetch];});
     }else{
         NSMutableDictionary *sheet=[CSStore shared].sheets[p.row];NSString *server=self.server;
         BOOL linked=LinkedSheet(sheet,server);NSString *identifier=sheet[@"syncID"];if(sheet[@"syncServer"]&&!linked){Alert(self,@"Linked to another laptop",@"Download or publish using the original companion. To move to another laptop, use a new local copy.");return;}
@@ -726,7 +789,7 @@ static NSDictionary *DecodePairing(NSString *input){
 }
 @end
 
-@interface CSLibrary : UITableViewController <UISearchBarDelegate>
+@interface CSLibrary : CSThemedTable <UISearchBarDelegate>
 @property(nonatomic,strong) UISearchBar *search;
 @property(nonatomic,strong) UIBarButtonItem *filterButton;
 @property(nonatomic,strong) NSArray *visibleSheets;
@@ -743,7 +806,7 @@ static NSDictionary *DecodePairing(NSString *input){
     self.filterButton=[[UIBarButtonItem alloc] initWithTitle:@"Filter / Sort" style:UIBarButtonItemStylePlain target:self action:@selector(filters)];
     self.navigationItem.rightBarButtonItems=@[[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAdd target:self action:@selector(addSheet)],self.filterButton];
     self.navigationItem.leftBarButtonItems=@[self.editButtonItem,[[UIBarButtonItem alloc] initWithTitle:@"Companion" style:UIBarButtonItemStylePlain target:self action:@selector(companion)]];self.tableView.rowHeight=96;
-    self.search=[[UISearchBar alloc] initWithFrame:CGRectMake(0,0,self.tableView.bounds.size.width,44)];self.search.placeholder=@"Search name, year, type or position";self.search.delegate=self;self.search.autocapitalizationType=UITextAutocapitalizationTypeNone;self.tableView.tableHeaderView=self.search;self.tableView.keyboardDismissMode=UIScrollViewKeyboardDismissModeOnDrag;
+    self.search=[[UISearchBar alloc] initWithFrame:CGRectMake(0,0,self.tableView.bounds.size.width,44)];self.search.placeholder=@"Search name, year, type or position";self.search.delegate=self;self.search.barStyle=Dark()?UIBarStyleBlack:UIBarStyleDefault;self.search.barTintColor=Canvas();self.search.keyboardAppearance=Dark()?UIKeyboardAppearanceDark:UIKeyboardAppearanceDefault;self.search.autocapitalizationType=UITextAutocapitalizationTypeNone;self.tableView.tableHeaderView=self.search;self.tableView.keyboardDismissMode=UIScrollViewKeyboardDismissModeOnDrag;
     NSUserDefaults *d=[NSUserDefaults standardUserDefaults];self.sortMode=[d integerForKey:@"CueSheet.Library.sort"];self.yearFilter=[d stringForKey:@"CueSheet.Library.year"]?:@"";self.typeFilter=[d stringForKey:@"CueSheet.Library.type"]?:@"";self.dateFilter=[d integerForKey:@"CueSheet.Library.date"];
 }
 - (void)viewWillAppear:(BOOL)animated{[super viewWillAppear:animated];[self.navigationController setToolbarHidden:YES animated:animated];[self refresh];}
@@ -756,7 +819,7 @@ static NSDictionary *DecodePairing(NSString *input){
     CompanionRequest(@"GET",nil,^(NSDictionary *r,NSString *error){CSLibrary *v=weakSelf;if(!v)return;v.syncing=NO;
         if(error||!PairAuto()||v.isEditing||v.presentedViewController||v.navigationController.topViewController!=v||[UIApplication sharedApplication].applicationState!=UIApplicationStateActive)return;
         NSArray *records=ValidatedRecords(r);if(!records)return;BOOL changed=NO;
-        for(NSDictionary *record in records){NSMutableDictionary *local=LocalSheet(record[@"id"]);if(!local||!LinkedSheet(local,r[@"serverId"])||DirtySheet(local)||[record[@"revision"] integerValue]<=[local[@"syncRevision"] integerValue])continue;ApplyRecord(record,r[@"serverId"],local,NO);changed=YES;}
+        for(NSDictionary *record in records){NSMutableDictionary *local=LocalSheet(record[@"id"]);if(!local||!LinkedSheet(local,r[@"serverId"])||DirtySheet(local)||[record[@"revision"] integerValue]<=[local[@"syncRevision"] integerValue]||RemoteResumePosition(local,record)<0)continue;ApplyRecord(record,r[@"serverId"],local,NO);changed=YES;}
         if(changed)[v refresh];
     });
 }
@@ -782,7 +845,7 @@ static NSDictionary *DecodePairing(NSString *input){
         return r==NSOrderedSame?[Str(a[@"name"]) localizedCaseInsensitiveCompare:Str(b[@"name"])]:r;
     }];
     self.visibleSheets=visible;[self.tableView reloadData];BOOL active=self.yearFilter.length||self.typeFilter.length||self.dateFilter;self.filterButton.title=active?@"Filter •":@"Filter / Sort";
-    UILabel *l=[UILabel new];l.text=[CSStore shared].sheets.count?@"No shows match your filters.":@"Your cue sheets will appear here.\nTap + to create a show.";l.numberOfLines=0;l.textAlignment=NSTextAlignmentCenter;l.textColor=[UIColor grayColor];self.tableView.backgroundView=visible.count?nil:l;
+    UILabel *l=[UILabel new];l.text=[CSStore shared].sheets.count?@"No shows match your filters.":@"Your cue sheets will appear here.\nTap + to create a show.";l.numberOfLines=0;l.textAlignment=NSTextAlignmentCenter;l.textColor=Muted();self.tableView.backgroundView=visible.count?nil:l;
 }
 - (void)searchBar:(UISearchBar *)searchBar textDidChange:(NSString *)text{[self refresh];}
 - (void)searchBarSearchButtonClicked:(UISearchBar *)searchBar{[searchBar resignFirstResponder];}
@@ -791,12 +854,17 @@ static NSDictionary *DecodePairing(NSString *input){
     for(NSUInteger i=0;i<choices.count;i++){NSString *s=choices[i];if((NSInteger)i==selected)s=[s stringByAppendingString:@" ✓"];[a addAction:[UIAlertAction actionWithTitle:s style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){done(i);}]];}
     [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];a.popoverPresentationController.barButtonItem=self.filterButton;[self presentViewController:a animated:YES completion:nil];
 }
+- (void)appearance{
+    [self.search resignFirstResponder];NSUserDefaults *d=[NSUserDefaults standardUserDefaults];[d setBool:!Dark() forKey:ThemeKey];[d synchronize];
+    [self applyTheme];self.search.barStyle=Dark()?UIBarStyleBlack:UIBarStyleDefault;self.search.barTintColor=Canvas();self.search.keyboardAppearance=Dark()?UIKeyboardAppearanceDark:UIKeyboardAppearanceDefault;[self refresh];
+}
 - (void)filters{
     [self.search resignFirstResponder];UIAlertController *a=[UIAlertController alertControllerWithTitle:@"Filter and sort shows" message:@"Filters combine with your search." preferredStyle:UIAlertControllerStyleActionSheet];
     [a addAction:[UIAlertAction actionWithTitle:@"Sort by…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){[self chooseSort];}]];
     [a addAction:[UIAlertAction actionWithTitle:@"Creation date…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){[self chooseDate];}]];
     [a addAction:[UIAlertAction actionWithTitle:@"Show year…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){[self chooseField:@"showYear"];}]];
     [a addAction:[UIAlertAction actionWithTitle:@"Show type…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){[self chooseField:@"showType"];}]];
+    [a addAction:[UIAlertAction actionWithTitle:Dark()?@"Appearance: switch to Light":@"Appearance: switch to Dark" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){[self appearance];}]];
     [a addAction:[UIAlertAction actionWithTitle:@"Clear all filters" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){self.yearFilter=@"";self.typeFilter=@"";self.dateFilter=0;self.search.text=@"";[self saveFilters];[self refresh];}]];
     [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];a.popoverPresentationController.barButtonItem=self.filterButton;[self presentViewController:a animated:YES completion:nil];
 }
@@ -815,7 +883,7 @@ static NSDictionary *DecodePairing(NSString *input){
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)p{
     UITableViewCell *c=[t dequeueReusableCellWithIdentifier:@"sheet"];if(!c)c=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"sheet"];
     NSDictionary *s=self.visibleSheets[p.row];c.textLabel.text=s[@"name"];c.textLabel.font=[UIFont boldSystemFontOfSize:22];c.textLabel.numberOfLines=1;
-    c.detailTextLabel.text=[NSString stringWithFormat:@"%@\n%lu cues · %ld × %@%@",ShowMetadata(s),(unsigned long)[s[@"cues"] count],(long)PositionCount(s),PositionType(s),s[@"syncServer"]?(DirtySheet(s)?@" · Local edits":@" · Linked"):@""];c.detailTextLabel.numberOfLines=2;c.accessoryType=UITableViewCellAccessoryDisclosureIndicator;return c;
+    NSInteger p=[s[@"position"] integerValue];NSUInteger count=[s[@"cues"] count];NSString *resume=p>0&&p<(NSInteger)count?[NSString stringWithFormat:@" · Resume %ld",(long)p+1]:p>0&&p==(NSInteger)count?@" · Complete":@"";c.detailTextLabel.text=[NSString stringWithFormat:@"%@\n%lu cues · %ld × %@%@%@",ShowMetadata(s),(unsigned long)count,(long)PositionCount(s),PositionType(s),s[@"syncServer"]?(DirtySheet(s)?@" · Local edits":@" · Linked"):@"",resume];c.detailTextLabel.numberOfLines=2;c.accessoryType=UITableViewCellAccessoryDisclosureIndicator;return c;
 }
 - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)p{[t deselectRowAtIndexPath:p animated:YES];[self.search resignFirstResponder];[self open:self.visibleSheets[p.row]];}
 - (void)tableView:(UITableView *)t commitEditingStyle:(UITableViewCellEditingStyle)style forRowAtIndexPath:(NSIndexPath *)p{if(style==UITableViewCellEditingStyleDelete){id sheet=self.visibleSheets[p.row];Confirm(self,@"Delete cue sheet?",@"This permanently removes all cues in the sheet.",^{NSUInteger at=[[CSStore shared].sheets indexOfObjectIdenticalTo:sheet];if(at!=NSNotFound){[[CSStore shared].sheets removeObjectAtIndex:at];[[CSStore shared] save];[self refresh];}});}}
@@ -825,7 +893,15 @@ static NSDictionary *DecodePairing(NSString *input){
 @property(nonatomic,strong) UIWindow *window;
 @end
 @implementation CSApp
-- (BOOL)application:(UIApplication *)app didFinishLaunchingWithOptions:(NSDictionary *)options{self.window=[[UIWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];CSLibrary *lib=[[CSLibrary alloc] initWithStyle:UITableViewStylePlain];UINavigationController *nav=[[UINavigationController alloc] initWithRootViewController:lib];nav.navigationBar.tintColor=Accent();nav.toolbar.tintColor=Accent();self.window.rootViewController=nav;[self.window makeKeyAndVisible];return YES;}
+- (BOOL)application:(UIApplication *)app didFinishLaunchingWithOptions:(NSDictionary *)options{
+    self.window=[[UIWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];self.window.backgroundColor=Canvas();CSLibrary *lib=[[CSLibrary alloc] initWithStyle:UITableViewStylePlain];UINavigationController *nav=[[UINavigationController alloc] initWithRootViewController:lib];ApplyChrome(nav);
+    NSUserDefaults *d=[NSUserDefaults standardUserDefaults];NSString *active=[d stringForKey:ActiveShowKey];NSMutableDictionary *sheet=active.length?LocalSheet(active):nil;
+    if(sheet&&[sheet[@"cues"] count]){CSCues *cues=[[CSCues alloc] initWithStyle:UITableViewStylePlain];cues.sheet=sheet;CSShow *show=[CSShow new];show.sheet=sheet;[nav setViewControllers:@[lib,cues,show] animated:NO];[nav setToolbarHidden:YES animated:NO];}
+    else if(active){[d removeObjectForKey:ActiveShowKey];[d synchronize];}
+    self.window.rootViewController=nav;[self.window makeKeyAndVisible];return YES;
+}
+- (void)applicationWillResignActive:(UIApplication *)app{[[CSStore shared] save];}
 - (void)applicationDidEnterBackground:(UIApplication *)app{[[CSStore shared] save];}
+- (void)applicationWillTerminate:(UIApplication *)app{[[CSStore shared] save];}
 @end
 int main(int argc,char **argv){@autoreleasepool{return UIApplicationMain(argc,argv,nil,NSStringFromClass([CSApp class]));}}
