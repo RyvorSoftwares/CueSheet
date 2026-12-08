@@ -1,3 +1,7 @@
+## Version 1.9.0
+
+End-of-act intermission screen between acts, with explicit Start Act button, previous cue navigation and persistent intermission state. Final cue advances to Show complete. Up Next announces end of act. Content taps are disabled on intermission to prevent accidental advancement; restart/jump and timeline edits clear the break. Scene boundaries within an act remain uninterrupted. Local state only; wireless protocol unchanged.
+
 ## Version 1.8.0
 
 - Sync scene labels with native Rust Companion 1.8.0 via optional sceneNames map. Older servers can omit the field; local labels are retained and unsent labels remain dirty. Newer clients can explicitly clear labels. Existing QR pairing, revision checking, local storage and library-only auto-refresh unchanged. Includes cross-act/scene cue dragging from 1.7.1.

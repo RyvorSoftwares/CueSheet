@@ -130,6 +130,7 @@ static dispatch_once_t once;
             }
             NSInteger pos=[item[@"position"] respondsToSelector:@selector(integerValue)]?[item[@"position"] integerValue]:0;
             sheet[@"position"]=@(MAX(0,MIN(pos,(NSInteger)[sheet[@"cues"] count])));
+            if([item[@"actBreak"] isKindOfClass:[NSNumber class]])sheet[@"actBreak"]=item[@"actBreak"];
             [store.sheets addObject:sheet];
         }
         if(upgrade||metadataUpgrade||syncUpgrade)[store save];
@@ -176,7 +177,7 @@ static void PushHistory(NSString *scope,NSDictionary *entry){
     if(!scope.length||!entry)return;NSMutableArray *undo=HistoryStack(scope,NO);[undo addObject:HistoryCopy(entry)];while(undo.count>HistoryLimit)[undo removeObjectAtIndex:0];[HistoryStack(scope,YES) removeAllObjects];SaveHistory();
 }
 static void RecordEdit(NSMutableDictionary *sheet,NSDictionary *before,NSString *title){
-    NSDictionary *after=EditSnapshot(sheet);if(!before||!after||[before isEqual:after])return;
+    NSDictionary *after=EditSnapshot(sheet);if(before&&![before[@"cues"] isEqual:after[@"cues"]])[sheet removeObjectForKey:@"actBreak"];if(!before||!after||[before isEqual:after])return;
     PushHistory(SheetScope(sheet),@{@"before":before,@"after":after,@"title":title,@"time":@([[NSDate date] timeIntervalSince1970])});
 }
 static void ClearSheetHistory(NSDictionary *sheet){NSString *scope=SheetScope(sheet);if(scope.length){[HistoryState() removeObjectForKey:scope];SaveHistory();}}
@@ -199,7 +200,7 @@ static BOOL RestoreEdit(NSMutableDictionary *sheet,BOOL redo){
         }
     }
     NSDictionary *copy=HistoryCopy(target);for(NSString *key in @[@"name",@"showYear",@"showType",@"positionType",@"quantity",@"cues",@"sceneNames"]){if(copy[key])sheet[key]=copy[key];else [sheet removeObjectForKey:key];}
-    sheet[@"position"]=@(MAX(0,MIN(resume,(NSInteger)[sheet[@"cues"] count])));sheet[@"mySpot"]=@(SelectedPosition(sheet));
+    if(![old isEqual:next])[sheet removeObjectForKey:@"actBreak"];sheet[@"position"]=@(MAX(0,MIN(resume,(NSInteger)[sheet[@"cues"] count])));sheet[@"mySpot"]=@(SelectedPosition(sheet));
     [HistoryStack(scope,!redo) addObject:entry];[from removeLastObject];[[CSStore shared] save];SaveHistory();return YES;
 }
 static void RecordMembership(NSDictionary *sheet,NSUInteger index,BOOL added,NSString *title){
@@ -392,9 +393,13 @@ static void ConfigureSheet(UIViewController *vc,NSMutableDictionary *sheet,BOOL 
 - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)p{NSInteger i=[self.starts[p.row] integerValue];void (^selected)(NSInteger)=self.selected;[self dismissViewControllerAnimated:YES completion:^{if(selected)selected(i);}];}
 @end
 
+static BOOL ActBreakAt(NSArray *cues,NSInteger p){return p>=0&&p+1<(NSInteger)cues.count&&Act(cues[p])!=Act(cues[p+1]);}
+static BOOL OnActBreak(NSDictionary *sheet){NSInteger p=[sheet[@"position"] integerValue];return [sheet[@"actBreak"] isKindOfClass:[NSNumber class]]&&[sheet[@"actBreak"] integerValue]==p&&ActBreakAt(sheet[@"cues"],p);}
 @interface CSShow : UIViewController <UIGestureRecognizerDelegate>
 @property(nonatomic,strong) NSMutableDictionary *sheet;
 @property(nonatomic,strong) UILabel *counter;
+@property(nonatomic,strong) UILabel *breakTitle;
+@property(nonatomic,strong) UILabel *breakMessage;
 @property(nonatomic,strong) UILabel *sectionLabel;
 @property(nonatomic,strong) UIButton *positionButton;
 @property(nonatomic,strong) UIButton *otherToggle;
@@ -414,6 +419,7 @@ static void ConfigureSheet(UIViewController *vc,NSMutableDictionary *sheet,BOOL 
 - (UILabel *)label:(CGFloat)size color:(UIColor *)color {UILabel *l=[UILabel new];l.textColor=color;l.font=[UIFont boldSystemFontOfSize:size];l.textAlignment=NSTextAlignmentCenter;l.adjustsFontSizeToFitWidth=YES;[self.view addSubview:l];return l;}
 - (void)viewDidLoad {
     [super viewDidLoad];self.title=self.sheet[@"name"];self.view.backgroundColor=Canvas();
+    self.breakTitle=[self label:48 color:Accent()];self.breakTitle.numberOfLines=2;self.breakMessage=[self label:23 color:Ink()];self.breakMessage.numberOfLines=0;
     self.sectionLabel=[self label:20 color:Muted()];self.counter=[self label:26 color:Accent()];
     self.positionButton=[self button:@"Your position" action:@selector(choosePosition) color:ActionFill()];self.positionButton.titleLabel.font=[UIFont boldSystemFontOfSize:16];self.positionButton.titleLabel.adjustsFontSizeToFitWidth=YES;self.positionButton.titleLabel.minimumScaleFactor=.55;
     self.otherToggle=[self button:@"Other spot" action:@selector(toggleOther) color:Raised()];self.otherToggle.titleLabel.font=[UIFont systemFontOfSize:15];
@@ -436,7 +442,7 @@ static void ConfigureSheet(UIViewController *vc,NSMutableDictionary *sheet,BOOL 
     return self.presentedViewController==nil;
 }
 - (void)tapCue:(UITapGestureRecognizer *)tap{
-    if(tap.state!=UIGestureRecognizerStateRecognized||self.presentedViewController)return;
+    if(tap.state!=UIGestureRecognizerStateRecognized||self.presentedViewController||OnActBreak(self.sheet))return;
     CGPoint point=[tap locationInView:self.view];
     if(point.x<self.view.bounds.size.width/3.0){if(self.previous.enabled)[self back];}
     else if(self.next.enabled)[self advance];
@@ -448,6 +454,12 @@ static void ConfigureSheet(UIViewController *vc,NSMutableDictionary *sheet,BOOL 
 - (void)didMoveToParentViewController:(UIViewController *)parent{[super didMoveToParentViewController:parent];if(!parent){NSUserDefaults *d=[NSUserDefaults standardUserDefaults];if([[d stringForKey:ActiveShowKey] isEqual:self.sheet[@"syncID"]]){[d removeObjectForKey:ActiveShowKey];[d synchronize];}}}
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];CGFloat w=self.view.bounds.size.width,h=self.view.bounds.size.height,top=self.topLayoutGuide.length,bottom=self.bottomLayoutGuide.length,pad=16,bh=64;
+    if(!self.breakTitle.hidden){
+        CGFloat middle=(top+h-bottom-bh-2*pad)/2;
+        self.breakTitle.frame=CGRectMake(pad,middle-90,w-2*pad,95);
+        self.breakMessage.frame=CGRectMake(pad,middle+8,w-2*pad,95);
+        CGFloat bw=(w-3*pad)/2;self.previous.frame=CGRectMake(pad,h-bottom-bh-pad,bw,bh);self.next.frame=CGRectMake(2*pad+bw,h-bottom-bh-pad,bw,bh);return;
+    }
     self.sectionLabel.frame=CGRectMake(pad,top+6,w-2*pad,27);self.counter.frame=CGRectMake(pad,top+34,w-2*pad,34);
     CGFloat cw=MIN(580,w-2*pad),toggleW=MIN(160,cw*.42),x=(w-cw)/2;
     self.positionButton.frame=CGRectMake(x,top+73,self.otherToggle.hidden?cw:cw-toggleW-8,34);self.otherToggle.frame=CGRectMake(x+cw-toggleW,top+73,toggleW,34);
@@ -491,6 +503,11 @@ static void ConfigureSheet(UIViewController *vc,NSMutableDictionary *sheet,BOOL 
     BOOL visible=p<(NSInteger)cues.count;
     self.upNextHeading.hidden=!visible;self.upNextTrigger.hidden=!visible;self.upNextMine.hidden=!visible;self.upNextOthers.hidden=!visible||self.otherBody.hidden;
     if(!visible)return;
+    if(ActBreakAt(cues,p)){
+        self.upNextHeading.text=@"UP NEXT · END OF ACT";
+        NSMutableAttributedString *msg=[NSMutableAttributedString new];[self appendPreview:msg title:@"ACT COMPLETE" value:[NSString stringWithFormat:@"Continue to Act %ld when ready.",(long)Act(cues[p+1])] color:Accent()];
+        self.upNextTrigger.attributedText=msg;self.upNextMine.attributedText=nil;self.upNextOthers.attributedText=nil;return;
+    }
     BOOL hasNext=p+1<(NSInteger)cues.count;NSDictionary *up=hasNext?cues[p+1]:nil;
     self.upNextHeading.text=hasNext?[NSString stringWithFormat:@"UP NEXT · CUE %ld · %@",(long)p+2,NamedSection(self.sheet,up)]:@"UP NEXT · END OF SHOW";
     NSMutableAttributedString *trigger=[NSMutableAttributedString new],*mine=[NSMutableAttributedString new],*others=[NSMutableAttributedString new];
@@ -502,6 +519,18 @@ static void ConfigureSheet(UIViewController *vc,NSMutableDictionary *sheet,BOOL 
 }
 - (void)render {
     NSArray *cues=self.sheet[@"cues"];NSInteger n=cues.count,p=MAX(0,MIN([self.sheet[@"position"] integerValue],n)),spot=SelectedPosition(self.sheet);self.sheet[@"position"]=@(p);
+    BOOL intermission=OnActBreak(self.sheet),complete=n>0&&p==n,notice=intermission||complete;
+    if(!intermission)[self.sheet removeObjectForKey:@"actBreak"];
+    self.breakTitle.hidden=!notice;self.breakMessage.hidden=!notice;
+    self.sectionLabel.hidden=notice;self.counter.hidden=notice;self.positionButton.hidden=notice;self.body.hidden=notice;
+    if(notice){
+        for(UIView *v in @[self.otherToggle,self.triggerBody,self.otherBody,self.upNextHeading,self.upNextTrigger,self.upNextMine,self.upNextOthers])v.hidden=YES;
+        self.breakTitle.text=intermission?[NSString stringWithFormat:@"END OF ACT %ld",(long)Act(cues[p])]:@"SHOW COMPLETE";
+        self.breakMessage.text=intermission?[NSString stringWithFormat:@"Act %ld is complete.\nContinue to Act %ld when ready.",(long)Act(cues[p]),(long)Act(cues[p+1])]:@"All cues completed.";
+        [self.previous setTitle:@"Previous cue" forState:UIControlStateNormal];[self.next setTitle:intermission?[NSString stringWithFormat:@"Start Act %ld",(long)Act(cues[p+1])]:@"Complete" forState:UIControlStateNormal];
+        self.previous.enabled=YES;self.previous.alpha=1;self.next.enabled=intermission;self.next.alpha=intermission?1:.5;[self.view setNeedsLayout];[[CSStore shared] save];return;
+    }
+    [self.previous setTitle:@"Previous" forState:UIControlStateNormal];[self.next setTitle:@"GO / Next" forState:UIControlStateNormal];
     self.sectionLabel.text=p<n?NamedSection(self.sheet,cues[p]):@" ";self.counter.text=p<n?[NSString stringWithFormat:@"CUE %ld OF %ld",(long)p+1,(long)n]:(n?@"SHOW COMPLETE":@"NO CUES");
     NSString *trigger=p<n?Str(cues[p][@"trigger"]):@"";
     self.triggerBody.hidden=!trigger.length;
@@ -525,10 +554,21 @@ static void ConfigureSheet(UIViewController *vc,NSMutableDictionary *sheet,BOOL 
     [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];a.popoverPresentationController.sourceView=self.positionButton;a.popoverPresentationController.sourceRect=self.positionButton.bounds;[self presentViewController:a animated:YES completion:nil];
 }
 - (void)toggleOther {self.sheet[@"showOther"]=@(![self.sheet[@"showOther"] boolValue]);[self render];}
-- (void)back {self.sheet[@"position"]=@(MAX(0,[self.sheet[@"position"] integerValue]-1));[self render];}
-- (void)advance {self.sheet[@"position"]=@(MIN((NSInteger)[self.sheet[@"cues"] count],[self.sheet[@"position"] integerValue]+1));[self render];}
-- (void)restart {Confirm(self,@"Restart show?",@"This returns to Cue 1.",^{self.sheet[@"position"]=@0;[self render];});}
-- (void)jump {CSJump *v=[[CSJump alloc] initWithStyle:UITableViewStylePlain];v.cues=self.sheet[@"cues"];v.sheet=self.sheet;__weak CSShow *weakSelf=self;v.selected=^(NSInteger i){CSShow *s=weakSelf;if(s){s.sheet[@"position"]=@(i);[s render];}};UINavigationController *nav=[[UINavigationController alloc] initWithRootViewController:v];nav.modalPresentationStyle=UIModalPresentationFormSheet;ApplyChrome(nav);[self presentViewController:nav animated:YES completion:nil];}
+- (void)back {
+    NSInteger p=[self.sheet[@"position"] integerValue];NSArray *cues=self.sheet[@"cues"];
+    if(OnActBreak(self.sheet))[self.sheet removeObjectForKey:@"actBreak"];
+    else if(p>0){p--;self.sheet[@"position"]=@(p);if(ActBreakAt(cues,p))self.sheet[@"actBreak"]=@(p);}
+    [self render];
+}
+- (void)advance {
+    NSInteger p=[self.sheet[@"position"] integerValue];NSArray *cues=self.sheet[@"cues"];
+    if(OnActBreak(self.sheet)){[self.sheet removeObjectForKey:@"actBreak"];self.sheet[@"position"]=@(p+1);}
+    else if(ActBreakAt(cues,p))self.sheet[@"actBreak"]=@(p);
+    else self.sheet[@"position"]=@(MIN((NSInteger)cues.count,p+1));
+    [self render];
+}
+- (void)restart {Confirm(self,@"Restart show?",@"This returns to Cue 1.",^{[self.sheet removeObjectForKey:@"actBreak"];self.sheet[@"position"]=@0;[self render];});}
+- (void)jump {CSJump *v=[[CSJump alloc] initWithStyle:UITableViewStylePlain];v.cues=self.sheet[@"cues"];v.sheet=self.sheet;__weak CSShow *weakSelf=self;v.selected=^(NSInteger i){CSShow *s=weakSelf;if(s){[s.sheet removeObjectForKey:@"actBreak"];s.sheet[@"position"]=@(i);[s render];}};UINavigationController *nav=[[UINavigationController alloc] initWithRootViewController:v];nav.modalPresentationStyle=UIModalPresentationFormSheet;ApplyChrome(nav);[self presentViewController:nav animated:YES completion:nil];}
 @end
 
 static NSAttributedString *CueRowText(NSDictionary *cue,NSInteger number,NSDictionary *sheet) {
@@ -601,7 +641,7 @@ static CGFloat CueTextHeight(NSAttributedString *text,CGFloat width){
     }
     if(self.isEditing&&self.groups.count){NSMutableArray *flat=[NSMutableArray array];for(NSArray *rows in self.groups)[flat addObjectsFromArray:rows];self.groups=[NSMutableArray arrayWithObject:flat];}
 }
-- (void)refresh {self.title=self.isEditing?@"Move cues":self.sheet[@"name"];self.undoButton.enabled=CanHistory(SheetScope(self.sheet),NO);self.redoButton.enabled=CanHistory(SheetScope(self.sheet),YES);self.undoButton.accessibilityLabel=[@"Undo " stringByAppendingString:HistoryTitle(SheetScope(self.sheet),NO)];self.redoButton.accessibilityLabel=[@"Redo " stringByAppendingString:HistoryTitle(SheetScope(self.sheet),YES)];[self buildGroups];[self.tableView reloadData];UIBarButtonItem *show=self.toolbarItems.lastObject;show.enabled=self.cues.count>0;NSInteger p=[self.sheet[@"position"] integerValue];show.title=p>0&&p<(NSInteger)self.cues.count?[NSString stringWithFormat:@"Resume cue %ld",(long)p+1]:p>0&&p==(NSInteger)self.cues.count?@"Show complete":@"Show mode";UILabel *empty=[UILabel new];empty.text=@"No cues yet. Tap + to add Cue 1.";empty.textAlignment=NSTextAlignmentCenter;empty.textColor=Muted();empty.numberOfLines=0;self.tableView.backgroundView=self.cues.count?nil:empty;}
+- (void)refresh {self.title=self.isEditing?@"Move cues":self.sheet[@"name"];self.undoButton.enabled=CanHistory(SheetScope(self.sheet),NO);self.redoButton.enabled=CanHistory(SheetScope(self.sheet),YES);self.undoButton.accessibilityLabel=[@"Undo " stringByAppendingString:HistoryTitle(SheetScope(self.sheet),NO)];self.redoButton.accessibilityLabel=[@"Redo " stringByAppendingString:HistoryTitle(SheetScope(self.sheet),YES)];[self buildGroups];[self.tableView reloadData];UIBarButtonItem *show=self.toolbarItems.lastObject;show.enabled=self.cues.count>0;NSInteger p=[self.sheet[@"position"] integerValue];show.title=OnActBreak(self.sheet)?@"Resume intermission":p>0&&p<(NSInteger)self.cues.count?[NSString stringWithFormat:@"Resume cue %ld",(long)p+1]:p>0&&p==(NSInteger)self.cues.count?@"Show complete":@"Show mode";UILabel *empty=[UILabel new];empty.text=@"No cues yet. Tap + to add Cue 1.";empty.textAlignment=NSTextAlignmentCenter;empty.textColor=Muted();empty.numberOfLines=0;self.tableView.backgroundView=self.cues.count?nil:empty;}
 - (void)stepHistory:(BOOL)redo{
     [self setEditing:NO animated:NO];if(!RestoreEdit(self.sheet,redo)){[self refresh];Alert(self,@"History unavailable",@"The show has changed since this edit was recorded.");return;}[self refresh];
 }
@@ -709,6 +749,7 @@ static CGFloat CueTextHeight(NSAttributedString *text,CGFloat width){
     cue[@"act"]=@(act);cue[@"scene"]=@(scene);[self.cues insertObject:cue atIndex:insert];
     self.sheet[@"position"]=@(current?[self.cues indexOfObjectIdenticalTo:current]:self.cues.count);
     NSDictionary *after=EditSnapshot(self.sheet);
+    if(before&&after&&![before isEqual:after])[self.sheet removeObjectForKey:@"actBreak"];
     if(before&&after&&![before isEqual:after])PushHistory(SheetScope(self.sheet),@{@"before":before,@"after":after,@"title":sectionChanged?@"Move cue to scene":@"Reorder cue",@"time":@([[NSDate date] timeIntervalSince1970]),@"moveFrom":@(a),@"moveTo":@(insert)});
     if(sectionChanged){[self.closedActs removeObject:[self actKey:cue]];[self.closedScenes removeObject:[self sceneKey:cue]];[self saveFolds];}
     [[CSStore shared] save];
@@ -774,7 +815,7 @@ static void ApplyRecord(NSDictionary *record,NSString *server,NSMutableDictionar
     NSMutableArray *cues=[NSMutableArray array];for(NSDictionary *c in wire[@"cues"])[cues addObject:NormalizeCue(c,2)];local[@"cues"]=cues;
     local[@"syncID"]=record[@"id"];local[@"syncServer"]=server;local[@"syncRevision"]=record[@"revision"];local[@"syncBaseline"]=wire;local[@"mySpot"]=@(SelectedPosition(local));
     // Retain a verified current cue; manual downloads can explicitly reset ambiguous progress.
-    local[@"position"]=@(MAX(0,resume));
+    if(existing&&![before[@"cues"] isEqual:local[@"cues"]])[local removeObjectForKey:@"actBreak"];local[@"position"]=@(MAX(0,resume));
     if(!existing){[[CSStore shared].sheets addObject:local];RecordMembership(local,[CSStore shared].sheets.count-1,YES,@"Import show");}else if(![before isEqual:EditSnapshot(local)])ClearSheetHistory(local);[[CSStore shared] save];
 }
 static void MarkPublished(NSMutableDictionary *sheet,NSDictionary *record,NSString *server){
@@ -1060,7 +1101,7 @@ static NSDictionary *DecodePairing(NSString *input){
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)p{
     UITableViewCell *c=[t dequeueReusableCellWithIdentifier:@"sheet"];if(!c)c=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"sheet"];
     NSDictionary *s=self.visibleSheets[p.row];c.textLabel.text=s[@"name"];c.textLabel.font=[UIFont boldSystemFontOfSize:22];c.textLabel.numberOfLines=1;
-    NSInteger progress=[s[@"position"] integerValue];NSUInteger count=[s[@"cues"] count];NSString *resume=progress>0&&progress<(NSInteger)count?[NSString stringWithFormat:@" · Resume %ld",(long)progress+1]:progress>0&&progress==(NSInteger)count?@" · Complete":@"";c.detailTextLabel.text=[NSString stringWithFormat:@"%@\n%lu cues · %ld × %@%@%@",ShowMetadata(s),(unsigned long)count,(long)PositionCount(s),PositionType(s),s[@"syncServer"]?(DirtySheet(s)?@" · Local edits":@" · Linked"):@"",resume];c.detailTextLabel.numberOfLines=2;c.accessoryType=UITableViewCellAccessoryDisclosureIndicator;return c;
+    NSInteger progress=[s[@"position"] integerValue];NSUInteger count=[s[@"cues"] count];NSString *resume=OnActBreak(s)?@" · End of act":progress>0&&progress<(NSInteger)count?[NSString stringWithFormat:@" · Resume %ld",(long)progress+1]:progress>0&&progress==(NSInteger)count?@" · Complete":@"";c.detailTextLabel.text=[NSString stringWithFormat:@"%@\n%lu cues · %ld × %@%@%@",ShowMetadata(s),(unsigned long)count,(long)PositionCount(s),PositionType(s),s[@"syncServer"]?(DirtySheet(s)?@" · Local edits":@" · Linked"):@"",resume];c.detailTextLabel.numberOfLines=2;c.accessoryType=UITableViewCellAccessoryDisclosureIndicator;return c;
 }
 - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)p{[t deselectRowAtIndexPath:p animated:YES];[self.search resignFirstResponder];[self open:self.visibleSheets[p.row]];}
 - (void)tableView:(UITableView *)t commitEditingStyle:(UITableViewCellEditingStyle)style forRowAtIndexPath:(NSIndexPath *)p{if(style==UITableViewCellEditingStyleDelete){id sheet=self.visibleSheets[p.row];Confirm(self,@"Delete cue sheet?",@"This removes the show and its cues. You can restore it with Undo in the library while history is retained.",^{NSUInteger at=[[CSStore shared].sheets indexOfObjectIdenticalTo:sheet];if(at!=NSNotFound){RecordMembership(sheet,at,NO,@"Delete show");[[CSStore shared].sheets removeObjectAtIndex:at];[[CSStore shared] save];[self refresh];}});}}
