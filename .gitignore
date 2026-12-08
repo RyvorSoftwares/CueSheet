@@ -1,3 +1,6 @@
 .theos/
 packages/
 .DS_Store
+
+companion-dist/
+__pycache__/

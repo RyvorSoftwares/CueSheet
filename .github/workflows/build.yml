@@ -11,6 +11,10 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - name: Test desktop companion
+        run: |
+          python3 -m unittest discover -s companion -p 'test_*.py' -v
+          python3 -m py_compile companion/companion.py
       - name: Install legacy iOS toolchain
         shell: bash
         run: |
@@ -35,10 +39,16 @@ jobs:
         run: |
           set -euxo pipefail
           python3 scripts/verify_package.py
+          python3 scripts/build_companion.py
       - uses: actions/upload-artifact@v4
         with:
           name: CueSheet-iphoneos-arm
           path: packages/*.deb
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CueSheet-Companion
+          path: companion-dist/CueSheet-Companion.zip
           if-no-files-found: error
       - name: Publish verified package to Zebra source
         if: success()
@@ -54,11 +64,12 @@ jobs:
           export GH_TOKEN="$ZEBRA_REPO_TOKEN"
           gh repo clone RyvorSoftwares/Zebra-Repo "$RUNNER_TEMP/zebra"
           cp packages/*.deb "$RUNNER_TEMP/zebra/debs/"
+          cp companion-dist/CueSheet-Companion.zip "$RUNNER_TEMP/zebra/site/"
           cd "$RUNNER_TEMP/zebra"
           python3 scripts/build.py
           git config user.name "CueSheet CI"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add debs/
+          git add debs/ site/CueSheet-Companion.zip
           if ! git diff --cached --quiet; then
             git commit -m "Publish verified CueSheet package"
             gh auth setup-git

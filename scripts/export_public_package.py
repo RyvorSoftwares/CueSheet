@@ -11,7 +11,7 @@ indexes={"Packages":index,"Packages.gz":gzip.compress(index,mtime=0),"Packages.b
 release="Origin: Ryvor Softwares\nLabel: Ryvor Legacy Apps\nSuite: stable\nVersion: 1.0\nCodename: stable\nArchitectures: iphoneos-arm\nComponents: main\nDescription: Applications for legacy jailbroken iOS devices\nDate: "+formatdate(usegmt=True)+"\n"
 for heading,fn in [("MD5Sum",hashlib.md5),("SHA1",hashlib.sha1),("SHA256",hashlib.sha256)]:
     release+=heading+":\n"+"".join(f" {fn(v).hexdigest()} {len(v)} {k}\n" for k,v in indexes.items())
-assets={f"debs/{p.name}":data,**indexes,"Release":release.encode()}
+assets={f"debs/{p.name}":data,**indexes,"Release":release.encode(),"CueSheet-Companion.zip":pathlib.Path("companion-dist/CueSheet-Companion.zip").read_bytes()}
 for name,content in assets.items():
     value=base64.b64encode(content).decode()
     print("PUBLIC_FILE_META "+json.dumps({"name":name,"bytes":len(content),"sha256":hashlib.sha256(content).hexdigest(),"chunks":(len(value)+511)//512}))

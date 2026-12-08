@@ -1,6 +1,7 @@
 #import <UIKit/UIKit.h>
 #import <QuartzCore/QuartzCore.h>
 #import <dispatch/dispatch.h>
+#import <arpa/inet.h>
 
 static NSString * const StoreKey = @"CueSheet.Library.v1";
 static UIColor *Ink(void) { return [UIColor colorWithRed:0.12 green:0.15 blue:0.19 alpha:1]; }
@@ -22,7 +23,7 @@ static NSString *PositionName(NSDictionary *sheet,NSInteger index){return [NSStr
 static NSString *PositionKey(NSInteger index){return [NSString stringWithFormat:@"%ld",(long)index];}
 static NSInteger CompareSection(NSDictionary *a,NSDictionary *b){if(Act(a)!=Act(b))return Act(a)<Act(b)?-1:1;if(Scene(a)!=Scene(b))return Scene(a)<Scene(b)?-1:1;return 0;}
 static void SortCues(NSMutableArray *cues){[cues sortWithOptions:NSSortStable usingComparator:^NSComparisonResult(id a,id b){return (NSComparisonResult)CompareSection(a,b);}];}
-static NSMutableDictionary *NewSheet(NSString *name){return [@{@"name":name,@"cues":[NSMutableArray array],@"position":@0,@"mySpot":@2,@"showOther":@YES,@"schema":@4,@"positionType":@"",@"quantity":@0,@"showType":@"",@"showYear":@"",@"collapsedActs":@[],@"collapsedScenes":@[]} mutableCopy];}
+static NSMutableDictionary *NewSheet(NSString *name){return [@{@"name":name,@"cues":[NSMutableArray array],@"position":@0,@"mySpot":@2,@"showOther":@YES,@"schema":@5,@"syncID":[[NSUUID UUID] UUIDString].lowercaseString,@"positionType":@"",@"quantity":@0,@"showType":@"",@"showYear":@"",@"collapsedActs":@[],@"collapsedScenes":@[]} mutableCopy];}
 static NSMutableDictionary *NormalizedPositions(NSDictionary *cue,NSInteger defaultSpot){
     NSMutableDictionary *positions=[NSMutableDictionary dictionary];
     if([cue[@"positions"] isKindOfClass:[NSDictionary class]]){
@@ -61,15 +62,20 @@ static dispatch_once_t once;
         store=[CSStore new]; store.sheets=[NSMutableArray array];
         NSUserDefaults *defaults=[NSUserDefaults standardUserDefaults];
         NSArray *saved=[defaults arrayForKey:StoreKey];
-        BOOL legacy=NO,upgrade=NO,metadataUpgrade=NO;
-        for(id item in saved)if([item isKindOfClass:[NSDictionary class]]){if(!item[@"schema"])legacy=YES;if([item[@"schema"] integerValue]<3)upgrade=YES;if([item[@"schema"] integerValue]<4)metadataUpgrade=YES;}
+        BOOL legacy=NO,upgrade=NO,metadataUpgrade=NO,syncUpgrade=NO;
+        for(id item in saved)if([item isKindOfClass:[NSDictionary class]]){if(!item[@"schema"])legacy=YES;if([item[@"schema"] integerValue]<3)upgrade=YES;if([item[@"schema"] integerValue]<4)metadataUpgrade=YES;if([item[@"schema"] integerValue]<5)syncUpgrade=YES;}
         if(legacy && ![defaults objectForKey:BackupKey]){[defaults setObject:saved forKey:BackupKey];[defaults synchronize];}
         if(upgrade && ![defaults objectForKey:@"CueSheet.Library.before1.2"]){[defaults setObject:saved forKey:@"CueSheet.Library.before1.2"];[defaults synchronize];}
         if(metadataUpgrade && ![defaults objectForKey:@"CueSheet.Library.before1.3"]){[defaults setObject:saved forKey:@"CueSheet.Library.before1.3"];[defaults synchronize];}
+        if(syncUpgrade && ![defaults objectForKey:@"CueSheet.Library.before1.4"]){[defaults setObject:saved forKey:@"CueSheet.Library.before1.4"];[defaults synchronize];}
         for (NSDictionary *item in saved) {
             if (![item isKindOfClass:[NSDictionary class]] || ![item[@"name"] isKindOfClass:[NSString class]] || ![item[@"cues"] isKindOfClass:[NSArray class]]) continue;
             NSMutableDictionary *sheet=NewSheet(item[@"name"]);
             NSInteger legacySpot=[item[@"name"] rangeOfString:@"spot 1" options:NSCaseInsensitiveSearch].location!=NSNotFound?1:2;
+            if([item[@"syncID"] isKindOfClass:[NSString class]]&&[item[@"syncID"] length])sheet[@"syncID"]=item[@"syncID"];
+            if([item[@"syncServer"] isKindOfClass:[NSString class]])sheet[@"syncServer"]=item[@"syncServer"];
+            if([item[@"syncRevision"] isKindOfClass:[NSNumber class]])sheet[@"syncRevision"]=item[@"syncRevision"];
+            if([item[@"syncBaseline"] isKindOfClass:[NSDictionary class]])sheet[@"syncBaseline"]=item[@"syncBaseline"];
             sheet[@"showType"]=Str(item[@"showType"]);
             sheet[@"showYear"]=Str(item[@"showYear"]);
             if([item[@"createdAt"] isKindOfClass:[NSDate class]])sheet[@"createdAt"]=item[@"createdAt"];
@@ -87,7 +93,7 @@ static dispatch_once_t once;
             sheet[@"position"]=@(MAX(0,MIN(pos,(NSInteger)[sheet[@"cues"] count])));
             [store.sheets addObject:sheet];
         }
-        if(upgrade||metadataUpgrade)[store save];
+        if(upgrade||metadataUpgrade||syncUpgrade)[store save];
     }); return store;
 }
 - (void)save { NSUserDefaults *d=[NSUserDefaults standardUserDefaults]; [d setObject:self.sheets forKey:StoreKey]; [d synchronize]; }
@@ -498,6 +504,158 @@ static CGFloat CueTextHeight(NSAttributedString *text,CGFloat width){
 }
 @end
 
+
+static NSDictionary *WireShow(NSDictionary *sheet){
+    NSMutableArray *cues=[NSMutableArray array];
+    for(NSDictionary *cue in sheet[@"cues"]){[cues addObject:NormalizeCue(cue,2)];}
+    NSMutableDictionary *d=[@{@"name":Str(sheet[@"name"]),@"showType":Str(sheet[@"showType"]),@"showYear":Str(sheet[@"showYear"]),@"positionType":PositionType(sheet),@"quantity":@(PositionCount(sheet)),@"cues":cues} mutableCopy];
+    if([sheet[@"createdAt"] isKindOfClass:[NSDate class]])d[@"createdAt"]=@((long long)[sheet[@"createdAt"] timeIntervalSince1970]);
+    return d;
+}
+static BOOL WireString(id value,NSUInteger max){return [value isKindOfClass:[NSString class]]&&[value length]<=max;}
+static BOOL WireInt(id value,NSInteger low,NSInteger high){return [value isKindOfClass:[NSNumber class]]&&[value doubleValue]==[value integerValue]&&[value integerValue]>=low&&[value integerValue]<=high;}
+static BOOL ValidID(id value){return WireString(value,36)&&[value length]==36&&[[NSUUID alloc] initWithUUIDString:value]!=nil;}
+static BOOL ValidWireShow(id value){
+    if(![value isKindOfClass:[NSDictionary class]])return NO;NSDictionary *s=value;
+    if(!WireString(s[@"name"],512)||!Clean(s[@"name"]).length||!WireString(s[@"positionType"],128)||!Clean(s[@"positionType"]).length||!WireString(s[@"showType"],512)||!WireString(s[@"showYear"],16)||!WireInt(s[@"quantity"],1,MaxPositions))return NO;
+    if(s[@"createdAt"]&&(![s[@"createdAt"] isKindOfClass:[NSNumber class]]||[s[@"createdAt"] doubleValue]<0||[s[@"createdAt"] doubleValue]>253402300799.0))return NO;
+    NSArray *cues=s[@"cues"];if(![cues isKindOfClass:[NSArray class]]||cues.count>5000)return NO;
+    NSDictionary *last=nil;
+    for(id item in cues){if(![item isKindOfClass:[NSDictionary class]])return NO;NSDictionary *c=item;
+        if(!WireInt(c[@"act"],1,999)||!WireInt(c[@"scene"],1,999)||!WireString(c[@"trigger"],8192)||(last&&CompareSection(last,c)>0))return NO;
+        NSDictionary *p=c[@"positions"];if(![p isKindOfClass:[NSDictionary class]]||p.count>MaxPositions)return NO;
+        for(id key in p){if(!WireString(key,2)||[key integerValue]<1||[key integerValue]>MaxPositions||![key isEqual:PositionKey([key integerValue])])return NO;id v=p[key];if(![v isKindOfClass:[NSDictionary class]]||!WireString(v[@"action"],8192)||!WireString(v[@"notes"],8192))return NO;}last=c;
+    }return YES;
+}
+static BOOL ValidRecord(id r){return [r isKindOfClass:[NSDictionary class]]&&ValidID(r[@"id"])&&WireInt(r[@"revision"],1,INT32_MAX)&&ValidWireShow(r[@"show"]);}
+static NSMutableDictionary *LocalSheet(NSString *identifier){
+    for(NSMutableDictionary *s in [CSStore shared].sheets)if([s[@"syncID"] isEqual:identifier])return s;return nil;
+}
+static BOOL DirtySheet(NSDictionary *sheet){return ![sheet[@"syncBaseline"] isEqual:WireShow(sheet)];}
+static BOOL LinkedSheet(NSDictionary *sheet,NSString *server){return [sheet[@"syncServer"] isEqual:server]&&[sheet[@"syncRevision"] integerValue]>0;}
+static void ApplyRecord(NSDictionary *record,NSString *server,NSMutableDictionary *local,BOOL preserveCopy){
+    NSDictionary *wire=record[@"show"];BOOL existing=local!=nil;
+    if(preserveCopy&&existing){NSMutableDictionary *copy=[local mutableCopy];copy[@"name"]=[Str(local[@"name"]) stringByAppendingString:@" (local copy)"];copy[@"syncID"]=[[NSUUID UUID] UUIDString].lowercaseString;[copy removeObjectForKey:@"syncServer"];[copy removeObjectForKey:@"syncRevision"];[copy removeObjectForKey:@"syncBaseline"];
+        NSMutableArray *cues=[NSMutableArray array];for(NSDictionary *c in local[@"cues"])[cues addObject:NormalizeCue(c,2)];copy[@"cues"]=cues;[[CSStore shared].sheets addObject:copy];}
+    if(!local)local=NewSheet(wire[@"name"]);
+    for(NSString *key in @[@"name",@"showType",@"showYear",@"positionType",@"quantity"])local[key]=wire[key];
+    if(wire[@"createdAt"])local[@"createdAt"]=[NSDate dateWithTimeIntervalSince1970:[wire[@"createdAt"] doubleValue]];else [local removeObjectForKey:@"createdAt"];
+    NSMutableArray *cues=[NSMutableArray array];for(NSDictionary *c in wire[@"cues"])[cues addObject:NormalizeCue(c,2)];local[@"cues"]=cues;
+    local[@"syncID"]=record[@"id"];local[@"syncServer"]=server;local[@"syncRevision"]=record[@"revision"];local[@"syncBaseline"]=WireShow(local);local[@"mySpot"]=@(SelectedPosition(local));
+    // Revisions can reorder cues. Reset progress only when the actual cue timeline changed; never while show mode is open.
+    local[@"position"]=@0;
+    if(!existing)[[CSStore shared].sheets addObject:local];[[CSStore shared] save];
+}
+static void MarkPublished(NSMutableDictionary *sheet,NSDictionary *record,NSString *server){
+    sheet[@"syncServer"]=server;sheet[@"syncRevision"]=record[@"revision"];sheet[@"syncBaseline"]=record[@"show"];[[CSStore shared] save];
+}
+static BOOL PrivateAddress(NSString *host){
+    struct in_addr address;if(inet_pton(AF_INET,host.UTF8String,&address)!=1)return NO;uint32_t n=ntohl(address.s_addr);
+    return (n>>24)==10||(n>>20)==0xac1||(n>>16)==0xc0a8||(n>>16)==0xa9fe;
+}
+static NSURL *CompanionURL(NSString *address){
+    NSString *s=Clean(address);if(![s hasPrefix:@"http://"])s=[@"http://" stringByAppendingString:s];
+    NSURLComponents *c=[NSURLComponents componentsWithString:s];
+    if(!c||![c.scheme isEqual:@"http"]||!PrivateAddress(c.host?:@"")||c.user||c.password||c.query||c.fragment||(c.path.length&&![c.path isEqual:@"/"]))return nil;
+    if(!c.port)c.port=@8765;if(c.port.integerValue<1||c.port.integerValue>65535)return nil;c.path=@"";return c.URL;
+}
+static NSString *PairAddress(void){return [[NSUserDefaults standardUserDefaults] stringForKey:@"CueSheet.Companion.address"]?:@"";}
+static NSString *PairToken(void){return [[NSUserDefaults standardUserDefaults] stringForKey:@"CueSheet.Companion.token"]?:@"";}
+static BOOL PairAuto(void){return [[NSUserDefaults standardUserDefaults] boolForKey:@"CueSheet.Companion.auto"];}
+@interface CSNoRedirect : NSObject <NSURLSessionTaskDelegate>
+@end
+@implementation CSNoRedirect
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLRequest *)request completionHandler:(void (^)(NSURLRequest *))completionHandler{completionHandler(nil);}
+@end
+static void CompanionRequest(NSString *method,NSDictionary *body,void (^done)(NSDictionary *,NSString *)){
+    NSURL *base=CompanionURL(PairAddress());NSString *token=PairToken();
+    if(!base||!token.length){done(nil,@"Enter your laptop address and pairing key first.");return;}
+    NSMutableURLRequest *r=[NSMutableURLRequest requestWithURL:[NSURL URLWithString:@"/api/shows" relativeToURL:base] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:8];
+    r.HTTPMethod=method;[r setValue:token forHTTPHeaderField:@"X-CueSheet-Key"];[r setValue:@"application/json" forHTTPHeaderField:@"Accept"];
+    if(body){NSError *error=nil;r.HTTPBody=[NSJSONSerialization dataWithJSONObject:body options:0 error:&error];if(error){done(nil,@"Could not encode show.");return;}[r setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];}
+    NSURLSessionConfiguration *cfg=[NSURLSessionConfiguration ephemeralSessionConfiguration];cfg.timeoutIntervalForRequest=8;cfg.timeoutIntervalForResource=12;cfg.HTTPShouldSetCookies=NO;cfg.URLCache=nil;
+    NSURLSession *session=[NSURLSession sessionWithConfiguration:cfg delegate:[CSNoRedirect new] delegateQueue:nil];
+    NSURLSessionDataTask *task=[session dataTaskWithRequest:r completionHandler:^(NSData *data,NSURLResponse *response,NSError *error){
+        NSString *failure=nil;NSDictionary *result=nil;NSInteger status=[(NSHTTPURLResponse *)response statusCode];
+        if(error)failure=@"Cannot reach the companion. Check Wi-Fi, the laptop address and firewall.";
+        else if(status==401||status==403)failure=@"Pairing key rejected.";
+        else if(status==409)failure=@"The laptop has a newer version. Download it or keep a local copy before publishing again.";
+        else if(status!=200||data.length>8*1024*1024)failure=@"Companion returned an invalid response.";
+        else{ id json=[NSJSONSerialization JSONObjectWithData:data options:0 error:nil];if([json isKindOfClass:[NSDictionary class]]&&ValidID(json[@"serverId"]))result=json;else failure=@"Invalid companion data."; }
+        [session finishTasksAndInvalidate];dispatch_async(dispatch_get_main_queue(),^{done(result,failure);});
+    }];[task resume];
+}
+static NSArray *ValidatedRecords(NSDictionary *response){
+    NSArray *records=response[@"shows"];if(![records isKindOfClass:[NSArray class]]||records.count>500)return nil;
+    NSMutableSet *ids=[NSMutableSet set];for(id r in records){if(!ValidRecord(r)||[ids containsObject:r[@"id"]])return nil;[ids addObject:r[@"id"]];}return records;
+}
+@interface CSCompanion : UITableViewController
+@property(nonatomic,strong) NSArray *remote;
+@property(nonatomic,strong) NSString *server;
+@property(nonatomic,assign) BOOL busy;
+@property(nonatomic,strong) UISwitch *autoSwitch;
+@property(nonatomic,strong) UILabel *status;
+@end
+@implementation CSCompanion
+- (void)viewDidLoad{
+    [super viewDidLoad];self.title=@"Laptop companion";self.remote=@[];self.tableView.rowHeight=68;
+    self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:@"Refresh" style:UIBarButtonItemStylePlain target:self action:@selector(fetch)];
+    UIView *header=[[UIView alloc] initWithFrame:CGRectMake(0,0,self.tableView.bounds.size.width,100)];
+    self.status=[[UILabel alloc] initWithFrame:CGRectMake(16,8,header.bounds.size.width-32,84)];self.status.autoresizingMask=UIViewAutoresizingFlexibleWidth;self.status.numberOfLines=0;self.status.font=[UIFont systemFontOfSize:15];self.status.textColor=[UIColor darkGrayColor];self.status.text=@"Pair your laptop on the same trusted Wi-Fi. Tap a laptop show to download; tap an iPad show to publish. Automatic refresh only runs in the library.";[header addSubview:self.status];self.tableView.tableHeaderView=header;
+    if(PairToken().length&&CompanionURL(PairAddress()))[self fetch];
+}
+- (void)viewWillAppear:(BOOL)animated{[super viewWillAppear:animated];[self.navigationController setToolbarHidden:YES animated:animated];}
+- (void)pair{
+    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"Pair laptop" message:@"Enter the private IPv4 address and key shown in the desktop companion. Only use a trusted local network." preferredStyle:UIAlertControllerStyleAlert];
+    [a addTextFieldWithConfigurationHandler:^(UITextField *f){f.placeholder=@"192.168.1.10:8765";f.text=PairAddress();f.autocorrectionType=UITextAutocorrectionTypeNo;f.autocapitalizationType=UITextAutocapitalizationTypeNone;}];
+    [a addTextFieldWithConfigurationHandler:^(UITextField *f){f.placeholder=@"Pairing key";f.text=PairToken();f.secureTextEntry=YES;f.autocorrectionType=UITextAutocorrectionTypeNo;f.autocapitalizationType=UITextAutocapitalizationTypeNone;}];
+    [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Connect" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){
+        NSString *address=Clean(a.textFields[0].text),*key=Clean(a.textFields[1].text);if(!CompanionURL(address)||key.length<16||key.length>128){self.status.text=@"Enter a private IPv4 address and a valid pairing key.";return;}
+        NSUserDefaults *d=[NSUserDefaults standardUserDefaults];[d setObject:address forKey:@"CueSheet.Companion.address"];[d setObject:key forKey:@"CueSheet.Companion.token"];self.remote=@[];self.server=nil;[self fetch];
+    }]];[self presentViewController:a animated:YES completion:nil];
+}
+- (void)fetch{
+    if(self.busy)return;self.busy=YES;self.status.text=@"Connecting…";
+    CompanionRequest(@"GET",nil,^(NSDictionary *r,NSString *error){self.busy=NO;NSArray *records=ValidatedRecords(r);
+        if(error||!records){self.status.text=error?:@"Invalid show library.";self.remote=@[];self.server=nil;[self.tableView reloadData];return;}
+        self.server=r[@"serverId"];self.remote=records;self.status.text=[NSString stringWithFormat:@"Connected · %lu laptop shows. Tap a show to download or publish.",(unsigned long)records.count];[self.tableView reloadData];
+    });
+}
+- (void)changeAuto:(UISwitch *)sw{[[NSUserDefaults standardUserDefaults] setBool:sw.on forKey:@"CueSheet.Companion.auto"];}
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)t{return 3;}
+- (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)section{return @[@"Connection",@"Laptop → iPad",@"iPad → laptop"][section];}
+- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)section{return section==0?2:section==1?self.remote.count:[CSStore shared].sheets.count;}
+- (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)p{
+    UITableViewCell *c=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];c.textLabel.font=[UIFont boldSystemFontOfSize:18];c.detailTextLabel.numberOfLines=2;
+    if(p.section==0){if(p.row==0){c.textLabel.text=@"Pair / change laptop";c.detailTextLabel.text=PairAddress().length?PairAddress():@"Not connected";c.accessoryType=UITableViewCellAccessoryDisclosureIndicator;}else{c.textLabel.text=@"Auto-refresh linked shows";c.detailTextLabel.text=@"Library only · never during show mode";self.autoSwitch=[UISwitch new];self.autoSwitch.on=PairAuto();[self.autoSwitch addTarget:self action:@selector(changeAuto:) forControlEvents:UIControlEventValueChanged];c.accessoryView=self.autoSwitch;}return c;}
+    if(p.section==1){NSDictionary *r=self.remote[p.row],*s=r[@"show"];c.textLabel.text=s[@"name"];NSMutableDictionary *local=LocalSheet(r[@"id"]);NSString *state=!local?@"Download new show":!LinkedSheet(local,self.server)?@"Different link":DirtySheet(local)?@"Local edits":([local[@"syncRevision"] integerValue]==[r[@"revision"] integerValue]?@"Up to date":@"Update available");c.detailTextLabel.text=[NSString stringWithFormat:@"Revision %@ · %@ · %lu cues",r[@"revision"],state,(unsigned long)[s[@"cues"] count]];}
+    else{NSDictionary *s=[CSStore shared].sheets[p.row];c.textLabel.text=s[@"name"];c.detailTextLabel.text=LinkedSheet(s,self.server)?(DirtySheet(s)?@"Local changes · publish":@"Linked · up to date"):@"Publish a copy to laptop";}
+    c.accessoryType=UITableViewCellAccessoryDisclosureIndicator;return c;
+}
+- (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)p{
+    [t deselectRowAtIndexPath:p animated:YES];if(self.busy)return;
+    if(p.section==0){if(p.row==0)[self pair];return;}if(!self.server){Alert(self,@"Connect first",@"Pair or refresh the laptop connection.");return;}
+    if(p.section==1){NSDictionary *r=self.remote[p.row];NSMutableDictionary *local=LocalSheet(r[@"id"]);NSString *server=self.server;
+        if(!local){ApplyRecord(r,server,nil,NO);[self fetch];return;}
+        if(LinkedSheet(local,server)&&[local[@"syncRevision"] integerValue]==[r[@"revision"] integerValue]&&!DirtySheet(local)){Alert(self,@"Up to date",@"This show is already on the iPad.");return;}
+        BOOL preserve=DirtySheet(local)||!LinkedSheet(local,server);
+        Confirm(self,@"Download laptop revision?",preserve?@"Your current iPad version will be kept as a separate local copy. The linked version will be replaced and its show progress reset.":@"The laptop version will replace this linked show and reset its show progress.",^{ApplyRecord(r,server,local,preserve);[self fetch];});
+    }else{
+        NSMutableDictionary *sheet=[CSStore shared].sheets[p.row];NSString *server=self.server;
+        BOOL linked=LinkedSheet(sheet,server);NSString *identifier=sheet[@"syncID"];if(sheet[@"syncServer"]&&!linked){Alert(self,@"Linked to another laptop",@"Download or publish using the original companion. To move to another laptop, use a new local copy.");return;}
+        NSDictionary *wire=WireShow(sheet);if(!ValidWireShow(wire)){Alert(self,@"Show too large or invalid",@"Check show name, position type and cue text lengths.");return;}
+        NSInteger expected=linked?[sheet[@"syncRevision"] integerValue]:0;
+        Confirm(self,@"Publish to laptop?",@"This sends your current iPad cue sheet to the companion. A newer laptop revision will not be overwritten.",^{
+            self.busy=YES;self.status.text=@"Publishing…";
+            CompanionRequest(@"POST",@{@"id":identifier,@"expectedRevision":@(expected),@"show":wire,@"serverId":server},^(NSDictionary *r,NSString *error){self.busy=NO;if(error||!ValidRecord(r[@"record"])||![r[@"serverId"] isEqual:server]||![r[@"record"][@"id"] isEqual:identifier]){self.status.text=error?:@"Invalid publish response.";return;}
+                MarkPublished(sheet,r[@"record"],server);[self fetch];
+            });
+        });
+    }
+}
+@end
+
 @interface CSLibrary : UITableViewController <UISearchBarDelegate>
 @property(nonatomic,strong) UISearchBar *search;
 @property(nonatomic,strong) UIBarButtonItem *filterButton;
@@ -506,17 +664,32 @@ static CGFloat CueTextHeight(NSAttributedString *text,CGFloat width){
 @property(nonatomic,strong) NSString *yearFilter;
 @property(nonatomic,strong) NSString *typeFilter;
 @property(nonatomic,assign) NSInteger dateFilter;
+@property(nonatomic,strong) NSTimer *syncTimer;
+@property(nonatomic,assign) BOOL syncing;
 @end
 @implementation CSLibrary
 - (void)viewDidLoad{
     [super viewDidLoad];self.title=@"CueSheet";
     self.filterButton=[[UIBarButtonItem alloc] initWithTitle:@"Filter / Sort" style:UIBarButtonItemStylePlain target:self action:@selector(filters)];
     self.navigationItem.rightBarButtonItems=@[[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAdd target:self action:@selector(addSheet)],self.filterButton];
-    self.navigationItem.leftBarButtonItem=self.editButtonItem;self.tableView.rowHeight=96;
+    self.navigationItem.leftBarButtonItems=@[self.editButtonItem,[[UIBarButtonItem alloc] initWithTitle:@"Companion" style:UIBarButtonItemStylePlain target:self action:@selector(companion)]];self.tableView.rowHeight=96;
     self.search=[[UISearchBar alloc] initWithFrame:CGRectMake(0,0,self.tableView.bounds.size.width,44)];self.search.placeholder=@"Search name, year, type or position";self.search.delegate=self;self.search.autocapitalizationType=UITextAutocapitalizationTypeNone;self.tableView.tableHeaderView=self.search;self.tableView.keyboardDismissMode=UIScrollViewKeyboardDismissModeOnDrag;
     NSUserDefaults *d=[NSUserDefaults standardUserDefaults];self.sortMode=[d integerForKey:@"CueSheet.Library.sort"];self.yearFilter=[d stringForKey:@"CueSheet.Library.year"]?:@"";self.typeFilter=[d stringForKey:@"CueSheet.Library.type"]?:@"";self.dateFilter=[d integerForKey:@"CueSheet.Library.date"];
 }
 - (void)viewWillAppear:(BOOL)animated{[super viewWillAppear:animated];[self.navigationController setToolbarHidden:YES animated:animated];[self refresh];}
+- (void)viewDidAppear:(BOOL)animated{[super viewDidAppear:animated];if(PairAuto()&&PairToken().length){[self.syncTimer invalidate];self.syncTimer=[NSTimer scheduledTimerWithTimeInterval:8 target:self selector:@selector(autoRefresh) userInfo:nil repeats:YES];[self autoRefresh];}}
+- (void)viewWillDisappear:(BOOL)animated{[super viewWillDisappear:animated];[self.syncTimer invalidate];self.syncTimer=nil;}
+- (void)companion{[self.search resignFirstResponder];CSCompanion *vc=[[CSCompanion alloc] initWithStyle:UITableViewStyleGrouped];[self.navigationController pushViewController:vc animated:YES];}
+- (void)autoRefresh{
+    if(self.syncing||self.isEditing||self.presentedViewController||self.navigationController.topViewController!=self||[UIApplication sharedApplication].applicationState!=UIApplicationStateActive)return;
+    self.syncing=YES;__weak CSLibrary *weakSelf=self;
+    CompanionRequest(@"GET",nil,^(NSDictionary *r,NSString *error){CSLibrary *v=weakSelf;if(!v)return;v.syncing=NO;
+        if(error||!PairAuto()||v.isEditing||v.presentedViewController||v.navigationController.topViewController!=v||[UIApplication sharedApplication].applicationState!=UIApplicationStateActive)return;
+        NSArray *records=ValidatedRecords(r);if(!records)return;BOOL changed=NO;
+        for(NSDictionary *record in records){NSMutableDictionary *local=LocalSheet(record[@"id"]);if(!local||!LinkedSheet(local,r[@"serverId"])||DirtySheet(local)||[record[@"revision"] integerValue]<=[local[@"syncRevision"] integerValue])continue;ApplyRecord(record,r[@"serverId"],local,NO);changed=YES;}
+        if(changed)[v refresh];
+    });
+}
 - (void)saveFilters{NSUserDefaults *d=[NSUserDefaults standardUserDefaults];[d setInteger:self.sortMode forKey:@"CueSheet.Library.sort"];[d setObject:self.yearFilter?:@"" forKey:@"CueSheet.Library.year"];[d setObject:self.typeFilter?:@"" forKey:@"CueSheet.Library.type"];[d setInteger:self.dateFilter forKey:@"CueSheet.Library.date"];}
 - (void)refresh{
     NSMutableArray *visible=[NSMutableArray array];NSString *query=Clean(self.search.text);
@@ -572,7 +745,7 @@ static CGFloat CueTextHeight(NSAttributedString *text,CGFloat width){
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)p{
     UITableViewCell *c=[t dequeueReusableCellWithIdentifier:@"sheet"];if(!c)c=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"sheet"];
     NSDictionary *s=self.visibleSheets[p.row];c.textLabel.text=s[@"name"];c.textLabel.font=[UIFont boldSystemFontOfSize:22];c.textLabel.numberOfLines=1;
-    c.detailTextLabel.text=[NSString stringWithFormat:@"%@\n%lu cues · %ld × %@",ShowMetadata(s),(unsigned long)[s[@"cues"] count],(long)PositionCount(s),PositionType(s)];c.detailTextLabel.numberOfLines=2;c.accessoryType=UITableViewCellAccessoryDisclosureIndicator;return c;
+    c.detailTextLabel.text=[NSString stringWithFormat:@"%@\n%lu cues · %ld × %@%@",ShowMetadata(s),(unsigned long)[s[@"cues"] count],(long)PositionCount(s),PositionType(s),s[@"syncServer"]?(DirtySheet(s)?@" · Local edits":@" · Linked"):@""];c.detailTextLabel.numberOfLines=2;c.accessoryType=UITableViewCellAccessoryDisclosureIndicator;return c;
 }
 - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)p{[t deselectRowAtIndexPath:p animated:YES];[self.search resignFirstResponder];[self open:self.visibleSheets[p.row]];}
 - (void)tableView:(UITableView *)t commitEditingStyle:(UITableViewCellEditingStyle)style forRowAtIndexPath:(NSIndexPath *)p{if(style==UITableViewCellEditingStyleDelete){id sheet=self.visibleSheets[p.row];Confirm(self,@"Delete cue sheet?",@"This permanently removes all cues in the sheet.",^{NSUInteger at=[[CSStore shared].sheets indexOfObjectIdenticalTo:sheet];if(at!=NSNotFound){[[CSStore shared].sheets removeObjectAtIndex:at];[[CSStore shared] save];[self refresh];}});}}
