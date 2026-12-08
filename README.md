@@ -1,3 +1,7 @@
+## Version 1.8.0
+
+- Sync scene labels with native Rust Companion 1.8.0 via optional sceneNames map. Older servers can omit the field; local labels are retained and unsent labels remain dirty. Newer clients can explicitly clear labels. Existing QR pairing, revision checking, local storage and library-only auto-refresh unchanged. Includes cross-act/scene cue dragging from 1.7.1.
+
 ## Version 1.7.1
 
 - Edit mode expands all existing acts/scenes into a single reorderable list, allowing native drag handles to move cues between sections. Drop onto a scene heading to insert at its start; drop onto an act heading to target its first scene. Dragging onto a cue inserts before it when moving up or after it when moving down. The cue adopts the destination act/scene, retains trigger and all position instructions, and is renumbered automatically. Empty source sections disappear; labels remain associated with their original section number. Exit Edit to return to the saved folding layout (destination unfolds). A move is one undo/redo operation, and current cue progress follows the moved cue or remains associated with the other current cue through undo/redo. No wire/schema change. Physical iPad drag testing pending.

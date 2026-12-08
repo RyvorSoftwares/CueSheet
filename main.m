@@ -611,7 +611,7 @@ static CGFloat CueTextHeight(NSAttributedString *text,CGFloat width){
     NSString *key=SceneKey(cue);UIAlertController *a=[UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"Name Scene %ld",(long)Scene(cue)] message:@"Leave blank to remove the scene label. The act and scene numbers stay the same." preferredStyle:UIAlertControllerStyleAlert];
     [a addTextFieldWithConfigurationHandler:^(UITextField *f){f.placeholder=@"e.g. Village square";f.text=SceneLabel(self.sheet,cue);f.keyboardAppearance=Dark()?UIKeyboardAppearanceDark:UIKeyboardAppearanceDefault;}];
     [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
-    [a addAction:[UIAlertAction actionWithTitle:@"Save" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){NSDictionary *before=EditSnapshot(self.sheet);NSMutableDictionary *names=[self.sheet[@"sceneNames"] mutableCopy]?:[NSMutableDictionary dictionary];NSString *name=Clean(a.textFields.firstObject.text);if(name.length)names[key]=name;else [names removeObjectForKey:key];self.sheet[@"sceneNames"]=names;RecordEdit(self.sheet,before,@"Scene label");[[CSStore shared] save];[self refresh];}]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Save" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){NSDictionary *before=EditSnapshot(self.sheet);NSMutableDictionary *names=[self.sheet[@"sceneNames"] mutableCopy]?:[NSMutableDictionary dictionary];NSString *name=Clean(a.textFields.firstObject.text);if(name.length>512){Alert(self,@"Scene label too long",@"Use no more than 512 characters.");return;}if(name.length)names[key]=name;else [names removeObjectForKey:key];self.sheet[@"sceneNames"]=names;RecordEdit(self.sheet,before,@"Scene label");[[CSStore shared] save];[self refresh];}]];
     [self presentViewController:a animated:YES completion:nil];
 }
 - (void)settings{
@@ -726,6 +726,7 @@ static NSDictionary *WireShow(NSDictionary *sheet){
     NSMutableArray *cues=[NSMutableArray array];
     for(NSDictionary *cue in sheet[@"cues"]){[cues addObject:NormalizeCue(cue,2)];}
     NSMutableDictionary *d=[@{@"name":Str(sheet[@"name"]),@"showType":Str(sheet[@"showType"]),@"showYear":Str(sheet[@"showYear"]),@"positionType":PositionType(sheet),@"quantity":@(PositionCount(sheet)),@"cues":cues} mutableCopy];
+    d[@"sceneNames"]=sheet[@"sceneNames"]?:@{};
     if([sheet[@"createdAt"] isKindOfClass:[NSDate class]])d[@"createdAt"]=@((long long)[sheet[@"createdAt"] timeIntervalSince1970]);
     return d;
 }
@@ -736,6 +737,7 @@ static BOOL ValidWireShow(id value){
     if(![value isKindOfClass:[NSDictionary class]])return NO;NSDictionary *s=value;
     if(!WireString(s[@"name"],512)||!Clean(s[@"name"]).length||!WireString(s[@"positionType"],128)||!Clean(s[@"positionType"]).length||!WireString(s[@"showType"],512)||!WireString(s[@"showYear"],16)||!WireInt(s[@"quantity"],1,MaxPositions))return NO;
     if(s[@"createdAt"]&&(![s[@"createdAt"] isKindOfClass:[NSNumber class]]||[s[@"createdAt"] doubleValue]<0||[s[@"createdAt"] doubleValue]>253402300799.0))return NO;
+    if(s[@"sceneNames"]){NSDictionary *names=s[@"sceneNames"];if(![names isKindOfClass:[NSDictionary class]]||names.count>5000)return NO;for(id key in names){if(!WireString(key,7)||!WireString(names[key],512))return NO;NSArray *parts=[key componentsSeparatedByString:@"/"];if(parts.count!=2)return NO;NSInteger a=[parts[0] integerValue],b=[parts[1] integerValue];if(a<1||a>999||b<1||b>999||![key isEqual:[NSString stringWithFormat:@"%ld/%ld",(long)a,(long)b]])return NO;}}
     NSArray *cues=s[@"cues"];if(![cues isKindOfClass:[NSArray class]]||cues.count>5000)return NO;
     NSDictionary *last=nil;
     for(id item in cues){if(![item isKindOfClass:[NSDictionary class]])return NO;NSDictionary *c=item;
@@ -748,7 +750,7 @@ static BOOL ValidRecord(id r){return [r isKindOfClass:[NSDictionary class]]&&Val
 static NSMutableDictionary *LocalSheet(NSString *identifier){
     for(NSMutableDictionary *s in [CSStore shared].sheets)if([s[@"syncID"] isEqual:identifier])return s;return nil;
 }
-static BOOL DirtySheet(NSDictionary *sheet){return ![sheet[@"syncBaseline"] isEqual:WireShow(sheet)];}
+static BOOL DirtySheet(NSDictionary *sheet){NSDictionary *baseline=sheet[@"syncBaseline"];if(![baseline isKindOfClass:[NSDictionary class]])return YES;NSMutableDictionary *canonical=[baseline mutableCopy];if(!canonical[@"sceneNames"])canonical[@"sceneNames"]=@{};return ![canonical isEqual:WireShow(sheet)];}
 static BOOL LinkedSheet(NSDictionary *sheet,NSString *server){return [sheet[@"syncServer"] isEqual:server]&&[sheet[@"syncRevision"] integerValue]>0;}
 static NSInteger RemoteResumePosition(NSDictionary *local,NSDictionary *record){
     if(!local)return 0;NSArray *old=local[@"cues"],*next=record[@"show"][@"cues"];NSInteger p=MAX(0,MIN([local[@"position"] integerValue],(NSInteger)old.count));
@@ -767,9 +769,10 @@ static void ApplyRecord(NSDictionary *record,NSString *server,NSMutableDictionar
         NSMutableArray *cues=[NSMutableArray array];for(NSDictionary *c in local[@"cues"])[cues addObject:NormalizeCue(c,2)];copy[@"cues"]=cues;[[CSStore shared].sheets addObject:copy];}
     if(!local)local=NewSheet(wire[@"name"]);
     for(NSString *key in @[@"name",@"showType",@"showYear",@"positionType",@"quantity"])local[key]=wire[key];
+    if(wire[@"sceneNames"])local[@"sceneNames"]=[wire[@"sceneNames"] mutableCopy];
     if(wire[@"createdAt"])local[@"createdAt"]=[NSDate dateWithTimeIntervalSince1970:[wire[@"createdAt"] doubleValue]];else [local removeObjectForKey:@"createdAt"];
     NSMutableArray *cues=[NSMutableArray array];for(NSDictionary *c in wire[@"cues"])[cues addObject:NormalizeCue(c,2)];local[@"cues"]=cues;
-    local[@"syncID"]=record[@"id"];local[@"syncServer"]=server;local[@"syncRevision"]=record[@"revision"];local[@"syncBaseline"]=WireShow(local);local[@"mySpot"]=@(SelectedPosition(local));
+    local[@"syncID"]=record[@"id"];local[@"syncServer"]=server;local[@"syncRevision"]=record[@"revision"];local[@"syncBaseline"]=wire;local[@"mySpot"]=@(SelectedPosition(local));
     // Retain a verified current cue; manual downloads can explicitly reset ambiguous progress.
     local[@"position"]=@(MAX(0,resume));
     if(!existing){[[CSStore shared].sheets addObject:local];RecordMembership(local,[CSStore shared].sheets.count-1,YES,@"Import show");}else if(![before isEqual:EditSnapshot(local)])ClearSheetHistory(local);[[CSStore shared] save];
