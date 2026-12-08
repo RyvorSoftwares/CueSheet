@@ -2,6 +2,13 @@
 
 An offline theatre cue-sheet manager for jailbroken iPads (iOS 9, ARMv7, rootful).
 
+## Version 1.3.0
+
+- Show library search by name, year, type, position and creation date; sorting by creation date, name, year or type; filters for date range, show year and show type. Filtered deletion uses the selected sheet identity, not its original array index.
+- Dedicated full-screen New show / Show settings editor with optional year and type, required name, position type and quantity, live position preview and automatic creation timestamp. New forms have blank position type and quantity. Existing shows have unknown creation dates unless already recorded; migration never invents dates.
+- Independently collapsible act and scene rows, with per-sheet persisted fold state. Global cue numbering and live show timeline stay unchanged. Reorder within visible scenes; adding a cue unfolds its destination.
+- Schema 4 retains old positions, actions and progress and stores an untouched pre-1.3 backup. Upgrade in place; physical iPad testing pending.
+
 ## Version 1.2.0
 
 - Each sheet configures a free-text position type and quantity (1–24). Edit via Sheet settings or on creation. All editor, list and show labels are generated from the configured type and count. Reducing quantity hides excess positions without discarding their actions or notes; increasing restores them.

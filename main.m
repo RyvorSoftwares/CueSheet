@@ -22,7 +22,7 @@ static NSString *PositionName(NSDictionary *sheet,NSInteger index){return [NSStr
 static NSString *PositionKey(NSInteger index){return [NSString stringWithFormat:@"%ld",(long)index];}
 static NSInteger CompareSection(NSDictionary *a,NSDictionary *b){if(Act(a)!=Act(b))return Act(a)<Act(b)?-1:1;if(Scene(a)!=Scene(b))return Scene(a)<Scene(b)?-1:1;return 0;}
 static void SortCues(NSMutableArray *cues){[cues sortWithOptions:NSSortStable usingComparator:^NSComparisonResult(id a,id b){return (NSComparisonResult)CompareSection(a,b);}];}
-static NSMutableDictionary *NewSheet(NSString *name){return [@{@"name":name,@"cues":[NSMutableArray array],@"position":@0,@"mySpot":@2,@"showOther":@YES,@"schema":@3,@"positionType":@"Follow Spot",@"quantity":@2} mutableCopy];}
+static NSMutableDictionary *NewSheet(NSString *name){return [@{@"name":name,@"cues":[NSMutableArray array],@"position":@0,@"mySpot":@2,@"showOther":@YES,@"schema":@4,@"positionType":@"",@"quantity":@0,@"showType":@"",@"showYear":@"",@"collapsedActs":@[],@"collapsedScenes":@[]} mutableCopy];}
 static NSMutableDictionary *NormalizedPositions(NSDictionary *cue,NSInteger defaultSpot){
     NSMutableDictionary *positions=[NSMutableDictionary dictionary];
     if([cue[@"positions"] isKindOfClass:[NSDictionary class]]){
@@ -61,14 +61,19 @@ static dispatch_once_t once;
         store=[CSStore new]; store.sheets=[NSMutableArray array];
         NSUserDefaults *defaults=[NSUserDefaults standardUserDefaults];
         NSArray *saved=[defaults arrayForKey:StoreKey];
-        BOOL legacy=NO,upgrade=NO;
-        for(id item in saved)if([item isKindOfClass:[NSDictionary class]]){if(!item[@"schema"])legacy=YES;if([item[@"schema"] integerValue]<3)upgrade=YES;}
+        BOOL legacy=NO,upgrade=NO,metadataUpgrade=NO;
+        for(id item in saved)if([item isKindOfClass:[NSDictionary class]]){if(!item[@"schema"])legacy=YES;if([item[@"schema"] integerValue]<3)upgrade=YES;if([item[@"schema"] integerValue]<4)metadataUpgrade=YES;}
         if(legacy && ![defaults objectForKey:BackupKey]){[defaults setObject:saved forKey:BackupKey];[defaults synchronize];}
         if(upgrade && ![defaults objectForKey:@"CueSheet.Library.before1.2"]){[defaults setObject:saved forKey:@"CueSheet.Library.before1.2"];[defaults synchronize];}
+        if(metadataUpgrade && ![defaults objectForKey:@"CueSheet.Library.before1.3"]){[defaults setObject:saved forKey:@"CueSheet.Library.before1.3"];[defaults synchronize];}
         for (NSDictionary *item in saved) {
             if (![item isKindOfClass:[NSDictionary class]] || ![item[@"name"] isKindOfClass:[NSString class]] || ![item[@"cues"] isKindOfClass:[NSArray class]]) continue;
             NSMutableDictionary *sheet=NewSheet(item[@"name"]);
             NSInteger legacySpot=[item[@"name"] rangeOfString:@"spot 1" options:NSCaseInsensitiveSearch].location!=NSNotFound?1:2;
+            sheet[@"showType"]=Str(item[@"showType"]);
+            sheet[@"showYear"]=Str(item[@"showYear"]);
+            if([item[@"createdAt"] isKindOfClass:[NSDate class]])sheet[@"createdAt"]=item[@"createdAt"];
+            for(NSString *key in @[@"collapsedActs",@"collapsedScenes"]){NSMutableArray *valid=[NSMutableArray array];if([item[key] isKindOfClass:[NSArray class]])for(id v in item[key])if([v isKindOfClass:[NSString class]])[valid addObject:v];sheet[key]=valid;}
             sheet[@"positionType"]=PositionType(item);
             sheet[@"quantity"]=@(PositionCount(item));
             sheet[@"mySpot"]=@(item[@"mySpot"]?SelectedPosition(item):MIN(legacySpot,PositionCount(sheet)));
@@ -82,7 +87,7 @@ static dispatch_once_t once;
             sheet[@"position"]=@(MAX(0,MIN(pos,(NSInteger)[sheet[@"cues"] count])));
             [store.sheets addObject:sheet];
         }
-        if(upgrade)[store save];
+        if(upgrade||metadataUpgrade)[store save];
     }); return store;
 }
 - (void)save { NSUserDefaults *d=[NSUserDefaults standardUserDefaults]; [d setObject:self.sheets forKey:StoreKey]; [d synchronize]; }
@@ -95,20 +100,74 @@ static void Confirm(UIViewController *vc, NSString *heading, NSString *message, 
     [vc presentViewController:a animated:YES completion:nil];
 }
 
+static NSString *CreatedLabel(NSDictionary *sheet){
+    NSDate *date=sheet[@"createdAt"];if(![date isKindOfClass:[NSDate class]])return @"Unknown creation date";
+    NSDateFormatter *f=[NSDateFormatter new];f.dateStyle=NSDateFormatterMediumStyle;f.timeStyle=NSDateFormatterNoStyle;return [f stringFromDate:date];
+}
+static NSString *ShowMetadata(NSDictionary *sheet){
+    NSMutableArray *parts=[NSMutableArray array];NSString *year=Str(sheet[@"showYear"]),*type=Str(sheet[@"showType"]);
+    if(year.length)[parts addObject:year];if(type.length)[parts addObject:type];[parts addObject:CreatedLabel(sheet)];return [parts componentsJoinedByString:@" · "];
+}
+@interface CSSetup : UIViewController <UITextFieldDelegate>
+@property(nonatomic,strong) NSMutableDictionary *sheet;
+@property(nonatomic,assign) BOOL creating;
+@property(nonatomic,copy) void (^done)(void);
+@property(nonatomic,strong) UIScrollView *scroll;
+@property(nonatomic,strong) NSMutableArray *fields;
+@property(nonatomic,strong) NSMutableArray *labels;
+@property(nonatomic,strong) UILabel *heading;
+@property(nonatomic,strong) UILabel *hint;
+@property(nonatomic,strong) UILabel *preview;
+@end
+@implementation CSSetup
+- (void)add:(NSString *)title value:(NSString *)value placeholder:(NSString *)placeholder numeric:(BOOL)numeric {
+    UILabel *l=[UILabel new];l.text=title;l.font=[UIFont boldSystemFontOfSize:14];l.textColor=Ink();[self.scroll addSubview:l];[self.labels addObject:l];
+    UITextField *f=[UITextField new];f.borderStyle=UITextBorderStyleRoundedRect;f.font=[UIFont systemFontOfSize:20];f.placeholder=placeholder;f.text=value;f.delegate=self;f.keyboardType=numeric?UIKeyboardTypeNumberPad:UIKeyboardTypeDefault;f.returnKeyType=UIReturnKeyDone;
+    [f addTarget:self action:@selector(changed) forControlEvents:UIControlEventEditingChanged];[f addTarget:self action:@selector(focus:) forControlEvents:UIControlEventEditingDidBegin];[self.scroll addSubview:f];[self.fields addObject:f];
+}
+- (void)viewDidLoad{
+    [super viewDidLoad];self.title=self.creating?@"New show":@"Show settings";self.view.backgroundColor=[UIColor groupTableViewBackgroundColor];
+    self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:self.creating?@"Create":@"Save" style:UIBarButtonItemStyleDone target:self action:@selector(save)];
+    self.scroll=[[UIScrollView alloc] initWithFrame:self.view.bounds];self.scroll.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;self.scroll.alwaysBounceVertical=YES;self.scroll.keyboardDismissMode=UIScrollViewKeyboardDismissModeOnDrag;[self.view addSubview:self.scroll];
+    self.fields=[NSMutableArray array];self.labels=[NSMutableArray array];self.heading=[UILabel new];self.heading.text=@"Show details";self.heading.font=[UIFont boldSystemFontOfSize:30];self.heading.textColor=Ink();[self.scroll addSubview:self.heading];
+    [self add:@"SHOW NAME" value:Str(self.sheet[@"name"]) placeholder:@"Enter show name" numeric:NO];
+    [self add:@"SHOW YEAR (OPTIONAL)" value:Str(self.sheet[@"showYear"]) placeholder:@"e.g. 2026" numeric:YES];
+    [self add:@"SHOW TYPE (OPTIONAL)" value:Str(self.sheet[@"showType"]) placeholder:@"e.g. Musical, Pantomime, Concert" numeric:NO];
+    [self add:@"POSITION TYPE" value:self.creating?@"":PositionType(self.sheet) placeholder:@"e.g. Follow Spot" numeric:NO];
+    [self add:@"QUANTITY" value:self.creating?@"":[NSString stringWithFormat:@"%ld",(long)PositionCount(self.sheet)] placeholder:@"Enter quantity (1–24)" numeric:YES];
+    self.hint=[UILabel new];self.hint.font=[UIFont systemFontOfSize:15];self.hint.textColor=[UIColor darkGrayColor];self.hint.numberOfLines=0;self.hint.text=self.creating?@"Creation date is recorded automatically when you create the show.": [@"Created: " stringByAppendingString:CreatedLabel(self.sheet)];[self.scroll addSubview:self.hint];
+    self.preview=[UILabel new];self.preview.numberOfLines=0;self.preview.font=[UIFont systemFontOfSize:18];self.preview.textColor=Accent();[self.scroll addSubview:self.preview];[self changed];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(keyboard:) name:UIKeyboardWillChangeFrameNotification object:nil];
+}
+- (void)dealloc{[[NSNotificationCenter defaultCenter] removeObserver:self];}
+- (NSString *)value:(NSUInteger)i{return Clean(((UITextField *)self.fields[i]).text);}
+- (BOOL)validNumber:(NSString *)raw low:(NSInteger)lo high:(NSInteger)hi{NSInteger n=[raw integerValue];return raw.length&&n>=lo&&n<=hi&&[raw rangeOfCharacterFromSet:[[NSCharacterSet decimalDigitCharacterSet] invertedSet]].location==NSNotFound;}
+- (void)changed{
+    NSString *type=[self value:3],*quantity=[self value:4];NSMutableArray *names=[NSMutableArray array];
+    if(type.length&&[self validNumber:quantity low:1 high:MaxPositions]){for(NSInteger i=1;i<=[quantity integerValue];i++)[names addObject:[NSString stringWithFormat:@"%@ %ld",type,(long)i]];}
+    self.preview.text=names.count?[NSString stringWithFormat:@"POSITIONS\n%@",[names componentsJoinedByString:@"\n"]]:@"Enter a position type and quantity to generate your positions.";
+    [self.view setNeedsLayout];
+}
+- (void)viewDidLayoutSubviews{
+    [super viewDidLayoutSubviews];CGFloat w=MAX(100,MIN(720,self.scroll.bounds.size.width-40)),x=(self.scroll.bounds.size.width-w)/2,y=18;
+    self.heading.frame=CGRectMake(x,y,w,44);y+=58;
+    for(NSUInteger i=0;i<self.fields.count;i++){UILabel *l=self.labels[i];UITextField *f=self.fields[i];l.frame=CGRectMake(x,y,w,24);y+=28;f.frame=CGRectMake(x,y,w,48);y+=66;}
+    CGFloat h=ceil([self.hint sizeThatFits:CGSizeMake(w,CGFLOAT_MAX)].height);self.hint.frame=CGRectMake(x,y,w,h);y+=h+22;
+    h=ceil([self.preview sizeThatFits:CGSizeMake(w,CGFLOAT_MAX)].height);self.preview.frame=CGRectMake(x,y,w,h);y+=h+24;self.scroll.contentSize=CGSizeMake(self.scroll.bounds.size.width,y);
+}
+- (void)focus:(UIView *)v{[self.scroll scrollRectToVisible:CGRectInset(v.frame,0,-12) animated:YES];}
+- (void)keyboard:(NSNotification *)n{CGRect r=[self.view convertRect:[n.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue] fromView:nil];UIEdgeInsets inset=self.scroll.contentInset;inset.bottom=MAX(0,CGRectGetMaxY(self.view.bounds)-CGRectGetMinY(r));self.scroll.contentInset=inset;self.scroll.scrollIndicatorInsets=inset;for(UIView *v in self.fields)if(v.isFirstResponder)[self focus:v];}
+- (BOOL)textFieldShouldReturn:(UITextField *)f{[f resignFirstResponder];return NO;}
+- (void)save{
+    NSString *name=[self value:0],*year=[self value:1],*type=[self value:2],*positionType=[self value:3],*quantity=[self value:4];
+    if(!name.length||!positionType.length||![self validNumber:quantity low:1 high:MaxPositions]){Alert(self,@"Check show details",@"Enter a show name, position type and quantity from 1 to 24.");return;}
+    if(year.length&&(year.length!=4||![self validNumber:year low:1000 high:9999])){Alert(self,@"Check show year",@"Use a four-digit year or leave it blank.");return;}
+    [self.view endEditing:YES];self.sheet[@"name"]=name;self.sheet[@"showYear"]=year;self.sheet[@"showType"]=type;self.sheet[@"positionType"]=positionType;self.sheet[@"quantity"]=@([quantity integerValue]);self.sheet[@"mySpot"]=@(self.creating?1:SelectedPosition(self.sheet));if(self.creating)self.sheet[@"createdAt"]=[NSDate date];
+    void (^done)(void)=self.done;[self.navigationController popViewControllerAnimated:NO];if(done)done();
+}
+@end
 static void ConfigureSheet(UIViewController *vc,NSMutableDictionary *sheet,BOOL creating,void (^done)(void)){
-    UIAlertController *a=[UIAlertController alertControllerWithTitle:creating?@"New cue sheet":@"Sheet settings" message:@"Set the position type and number. Positions are numbered automatically." preferredStyle:UIAlertControllerStyleAlert];
-    [a addTextFieldWithConfigurationHandler:^(UITextField *f){f.placeholder=@"Show name";f.text=Str(sheet[@"name"]);}];
-    [a addTextFieldWithConfigurationHandler:^(UITextField *f){f.placeholder=@"Position type (e.g. Follow Spot)";f.text=PositionType(sheet);}];
-    [a addTextFieldWithConfigurationHandler:^(UITextField *f){f.placeholder=@"Quantity (1–24)";f.text=[NSString stringWithFormat:@"%ld",(long)PositionCount(sheet)];f.keyboardType=UIKeyboardTypeNumberPad;}];
-    [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
-    [a addAction:[UIAlertAction actionWithTitle:creating?@"Create":@"Save" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){
-        NSString *name=Clean(a.textFields[0].text),*type=Clean(a.textFields[1].text),*raw=Clean(a.textFields[2].text);NSInteger quantity=[raw integerValue];
-        if(!name.length||!type.length||quantity<1||quantity>MaxPositions||[raw rangeOfCharacterFromSet:[[NSCharacterSet decimalDigitCharacterSet] invertedSet]].location!=NSNotFound){
-            dispatch_async(dispatch_get_main_queue(),^{Alert(vc,@"Check sheet settings",@"Enter a show name, position type and quantity from 1 to 24.");});return;
-        }
-        sheet[@"name"]=name;sheet[@"positionType"]=type;sheet[@"quantity"]=@(quantity);sheet[@"mySpot"]=@(SelectedPosition(sheet));if(done)done();
-    }]];
-    [vc presentViewController:a animated:YES completion:nil];
+    CSSetup *setup=[CSSetup new];setup.sheet=sheet;setup.creating=creating;setup.done=done;[vc.navigationController pushViewController:setup animated:YES];
 }
 
 @interface CSEditor : UIViewController <UITextFieldDelegate>
@@ -321,20 +380,44 @@ static CGFloat CueTextHeight(NSAttributedString *text,CGFloat width){
 - (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)identifier {
     if((self=[super initWithStyle:UITableViewCellStyleDefault reuseIdentifier:identifier])){self.fullLabel=[UILabel new];self.fullLabel.numberOfLines=0;self.fullLabel.lineBreakMode=NSLineBreakByWordWrapping;[self.contentView addSubview:self.fullLabel];self.accessoryType=UITableViewCellAccessoryDisclosureIndicator;self.editingAccessoryType=UITableViewCellAccessoryNone;}return self;
 }
-- (void)layoutSubviews{[super layoutSubviews];CGFloat width=CueTextWidth(self.tableWidth,self.cueEditing);self.fullLabel.frame=CGRectMake(12,10,width,MAX(0,self.contentView.bounds.size.height-20));}
+- (void)layoutSubviews{[super layoutSubviews];CGFloat width=MAX(40,CueTextWidth(self.tableWidth,self.cueEditing)-24);self.fullLabel.frame=CGRectMake(36,10,width,MAX(0,self.contentView.bounds.size.height-20));}
 @end
 
 @interface CSCues : UITableViewController
 @property(nonatomic,strong) NSMutableDictionary *sheet;
 @property(nonatomic,strong) NSMutableArray *starts;
+@property(nonatomic,strong) NSMutableArray *groups;
+@property(nonatomic,strong) NSMutableSet *closedActs;
+@property(nonatomic,strong) NSMutableSet *closedScenes;
 @property(nonatomic,strong) UIBarButtonItem *addButton;
 @end
 @implementation CSCues
 - (NSMutableArray *)cues{return self.sheet[@"cues"];}
-- (void)viewDidLoad {[super viewDidLoad];self.title=self.sheet[@"name"];self.tableView.rowHeight=85;self.tableView.estimatedRowHeight=0;self.addButton=[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAdd target:self action:@selector(addMenu)];self.navigationItem.rightBarButtonItems=@[self.addButton,self.editButtonItem];self.toolbarItems=@[[[UIBarButtonItem alloc] initWithTitle:@"Sheet settings" style:UIBarButtonItemStylePlain target:self action:@selector(settings)],[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:nil],[[UIBarButtonItem alloc] initWithTitle:@"Show mode" style:UIBarButtonItemStyleDone target:self action:@selector(show)]];}
+- (void)viewDidLoad {[super viewDidLoad];self.title=self.sheet[@"name"];self.tableView.rowHeight=85;self.tableView.estimatedRowHeight=0;self.closedActs=[NSMutableSet setWithArray:self.sheet[@"collapsedActs"]?:@[]];self.closedScenes=[NSMutableSet setWithArray:self.sheet[@"collapsedScenes"]?:@[]];self.addButton=[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAdd target:self action:@selector(addMenu)];self.navigationItem.rightBarButtonItems=@[self.addButton,self.editButtonItem];self.toolbarItems=@[[[UIBarButtonItem alloc] initWithTitle:@"Sheet settings" style:UIBarButtonItemStylePlain target:self action:@selector(settings)],[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:nil],[[UIBarButtonItem alloc] initWithTitle:@"Show mode" style:UIBarButtonItemStyleDone target:self action:@selector(show)]];}
 - (void)viewWillAppear:(BOOL)animated{[super viewWillAppear:animated];[self.navigationController setToolbarHidden:NO animated:animated];[self refresh];}
 - (void)viewWillDisappear:(BOOL)animated{[super viewWillDisappear:animated];[self.navigationController setToolbarHidden:YES animated:animated];}
-- (void)refresh {self.starts=[NSMutableArray array];for(NSUInteger i=0;i<self.cues.count;i++)if(i==0||!SameSection(self.cues[i],self.cues[i-1]))[self.starts addObject:@(i)];[self.tableView reloadData];((UIBarButtonItem *)self.toolbarItems.lastObject).enabled=self.cues.count>0;UILabel *empty=[UILabel new];empty.text=@"No cues yet. Tap + to add Cue 1.";empty.textAlignment=NSTextAlignmentCenter;empty.textColor=[UIColor grayColor];empty.numberOfLines=0;self.tableView.backgroundView=self.cues.count?nil:empty;}
+- (NSString *)actKey:(NSDictionary *)cue{return [NSString stringWithFormat:@"%ld",(long)Act(cue)];}
+- (NSString *)sceneKey:(NSDictionary *)cue{return [NSString stringWithFormat:@"%ld/%ld",(long)Act(cue),(long)Scene(cue)];}
+- (void)buildGroups{
+    self.groups=[NSMutableArray array];
+    NSInteger count=self.cues.count,i=0;
+    while(i<count){
+        NSDictionary *first=self.cues[i];NSInteger actEnd=i+1;while(actEnd<count&&Act(self.cues[actEnd])==Act(first))actEnd++;
+        NSString *ak=[self actKey:first];BOOL folded=[self.closedActs containsObject:ak];
+        NSMutableArray *rows=[NSMutableArray arrayWithObject:@{@"kind":@"act",@"index":@(i),@"count":@(actEnd-i),@"key":ak,@"closed":@(folded)}];
+        if(!folded){
+            NSInteger j=i;while(j<actEnd){
+                NSDictionary *cue=self.cues[j];NSInteger sceneEnd=j+1;while(sceneEnd<actEnd&&SameSection(cue,self.cues[sceneEnd]))sceneEnd++;
+                NSString *sk=[self sceneKey:cue];BOOL closed=[self.closedScenes containsObject:sk];
+                [rows addObject:@{@"kind":@"scene",@"index":@(j),@"count":@(sceneEnd-j),@"key":sk,@"closed":@(closed)}];
+                if(!closed)for(NSInteger k=j;k<sceneEnd;k++)[rows addObject:@{@"kind":@"cue",@"index":@(k),@"key":sk}];
+                j=sceneEnd;
+            }
+        }
+        [self.groups addObject:rows];i=actEnd;
+    }
+}
+- (void)refresh {[self buildGroups];[self.tableView reloadData];((UIBarButtonItem *)self.toolbarItems.lastObject).enabled=self.cues.count>0;UILabel *empty=[UILabel new];empty.text=@"No cues yet. Tap + to add Cue 1.";empty.textAlignment=NSTextAlignmentCenter;empty.textColor=[UIColor grayColor];empty.numberOfLines=0;self.tableView.backgroundView=self.cues.count?nil:empty;}
 - (void)settings{
     ConfigureSheet(self,self.sheet,NO,^{self.title=self.sheet[@"name"];[[CSStore shared] save];[self refresh];});
 }
@@ -354,7 +437,7 @@ static CGFloat CueTextHeight(NSAttributedString *text,CGFloat width){
     vc.completion=^(NSDictionary *cue,BOOL following){
         CSCues *s=weakSelf;if(!s)return;
         NSInteger oldPosition=[s.sheet[@"position"] integerValue];id current=oldPosition>=0&&oldPosition<(NSInteger)s.cues.count?s.cues[oldPosition]:nil;
-        if(index==NSNotFound){[s.cues addObject:[cue mutableCopy]];SortCues(s.cues);}
+        if(index==NSNotFound){[s.cues addObject:[cue mutableCopy]];SortCues(s.cues);[s.closedActs removeObject:[s actKey:cue]];[s.closedScenes removeObject:[s sceneKey:cue]];[s saveFolds];}
         else if(index<s.cues.count){NSDictionary *old=s.cues[index];BOOL changed=!SameSection(old,cue);if(changed&&following){for(NSUInteger i=index+1;i<s.cues.count&&SameSection(old,s.cues[i]);i++){NSMutableDictionary *c=s.cues[i];c[@"act"]=cue[@"act"];c[@"scene"]=cue[@"scene"];}}
             NSMutableDictionary *replacement=[cue mutableCopy];s.cues[index]=replacement;if(current==old)current=replacement;if(changed)SortCues(s.cues);
         }
@@ -363,43 +446,136 @@ static CGFloat CueTextHeight(NSAttributedString *text,CGFloat width){
     };
     UINavigationController *nav=[[UINavigationController alloc] initWithRootViewController:vc];nav.modalPresentationStyle=UIModalPresentationFormSheet;nav.navigationBar.tintColor=Accent();[self presentViewController:nav animated:YES completion:nil];
 }
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)t{return self.starts.count;}
-- (NSInteger)start:(NSInteger)section{return [self.starts[section] integerValue];}
-- (NSInteger)end:(NSInteger)section{return section+1<(NSInteger)self.starts.count?[self start:section+1]:(NSInteger)self.cues.count;}
-- (NSInteger)global:(NSIndexPath *)p{return [self start:p.section]+p.row;}
-- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)section{return [self end:section]-[self start:section];}
-- (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)section{return SectionName(self.cues[[self start:section]]);}
+- (void)saveFolds{self.sheet[@"collapsedActs"]=self.closedActs.allObjects;self.sheet[@"collapsedScenes"]=self.closedScenes.allObjects;[[CSStore shared] save];}
+- (NSDictionary *)row:(NSIndexPath *)p{return self.groups[p.section][p.row];}
+- (BOOL)isCue:(NSIndexPath *)p{return [[self row:p][@"kind"] isEqual:@"cue"];}
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)t{return self.groups.count;}
+- (NSInteger)global:(NSIndexPath *)p{return [[self row:p][@"index"] integerValue];}
+- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)section{return [self.groups[section] count];}
 - (CGFloat)tableView:(UITableView *)t heightForRowAtIndexPath:(NSIndexPath *)p{
+    if(![self isCue:p])return [[[self row:p] objectForKey:@"kind"] isEqual:@"act"]?54:46;
     NSInteger i=[self global:p];NSAttributedString *text=CueRowText(self.cues[i],i+1,self.sheet);
-    return MAX(54,CueTextHeight(text,CueTextWidth(t.bounds.size.width,self.isEditing))+24);
+    return MAX(54,CueTextHeight(text,MAX(40,CueTextWidth(t.bounds.size.width,self.isEditing)-24))+24);
 }
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)path {
+    NSDictionary *row=[self row:path];NSInteger i=[self global:path];
+    if(![self isCue:path]){
+        UITableViewCell *cell=[t dequeueReusableCellWithIdentifier:@"fold"];if(!cell)cell=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:@"fold"];
+        BOOL act=[row[@"kind"] isEqual:@"act"],closed=[row[@"closed"] boolValue];NSDictionary *cue=self.cues[i];
+        cell.backgroundColor=act?[UIColor colorWithWhite:.88 alpha:1]:[UIColor colorWithWhite:.95 alpha:1];
+        cell.textLabel.font=[UIFont boldSystemFontOfSize:act?20:17];cell.textLabel.textColor=Ink();cell.indentationLevel=act?0:1;cell.indentationWidth=20;
+        cell.textLabel.text=[NSString stringWithFormat:@"%@  %@ %ld",closed?@"▸":@"▾",act?@"Act":@"Scene",(long)(act?Act(cue):Scene(cue))];
+        cell.detailTextLabel.text=[NSString stringWithFormat:@"%@ cues",row[@"count"]];cell.detailTextLabel.textColor=[UIColor darkGrayColor];return cell;
+    }
     CSFullCueCell *c=[t dequeueReusableCellWithIdentifier:@"fullCue"];if(!c)c=[[CSFullCueCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"fullCue"];
-    NSInteger i=[self global:path];c.fullLabel.attributedText=CueRowText(self.cues[i],i+1,self.sheet);c.tableWidth=t.bounds.size.width;c.cueEditing=self.isEditing;[c setNeedsLayout];return c;
+    c.fullLabel.attributedText=CueRowText(self.cues[i],i+1,self.sheet);c.tableWidth=t.bounds.size.width;c.cueEditing=self.isEditing;[c setNeedsLayout];return c;
 }
 - (void)setEditing:(BOOL)editing animated:(BOOL)animated{[super setEditing:editing animated:animated];[self.tableView reloadData];}
 - (void)viewWillTransitionToSize:(CGSize)size withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator{
     [super viewWillTransitionToSize:size withTransitionCoordinator:coordinator];[coordinator animateAlongsideTransition:nil completion:^(id<UIViewControllerTransitionCoordinatorContext> context){[self.tableView reloadData];}];
 }
-- (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)p{[t deselectRowAtIndexPath:p animated:YES];[self editCueAt:[self global:p] defaults:nil];}
-- (BOOL)tableView:(UITableView *)t canMoveRowAtIndexPath:(NSIndexPath *)p{return YES;}
-- (NSIndexPath *)tableView:(UITableView *)t targetIndexPathForMoveFromRowAtIndexPath:(NSIndexPath *)source toProposedIndexPath:(NSIndexPath *)proposed {if(source.section==proposed.section)return proposed;NSInteger count=[self tableView:t numberOfRowsInSection:source.section];return [NSIndexPath indexPathForRow:proposed.section<source.section?0:MAX(0,count-1) inSection:source.section];}
-- (void)tableView:(UITableView *)t moveRowAtIndexPath:(NSIndexPath *)from toIndexPath:(NSIndexPath *)to{if(from.section!=to.section)return;NSInteger a=[self global:from],b=[self global:to];id cue=self.cues[a];[self.cues removeObjectAtIndex:a];[self.cues insertObject:cue atIndex:b];self.sheet[@"position"]=@0;[[CSStore shared] save];[t reloadData];}
-- (void)tableView:(UITableView *)t commitEditingStyle:(UITableViewCellEditingStyle)style forRowAtIndexPath:(NSIndexPath *)p{if(style==UITableViewCellEditingStyleDelete){NSInteger i=[self global:p];Confirm(self,@"Delete cue?",@"Remaining cues will be renumbered and show progress reset.",^{[self.cues removeObjectAtIndex:i];self.sheet[@"position"]=@0;[[CSStore shared] save];[self refresh];});}}
+- (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)p{
+    [t deselectRowAtIndexPath:p animated:YES];NSDictionary *r=[self row:p];
+    if([self isCue:p]){[self editCueAt:[self global:p] defaults:nil];return;}
+    NSMutableSet *set=[r[@"kind"] isEqual:@"act"]?self.closedActs:self.closedScenes;
+    if([set containsObject:r[@"key"]])[set removeObject:r[@"key"]];else [set addObject:r[@"key"]];
+    [self saveFolds];[self refresh];
+}
+- (BOOL)tableView:(UITableView *)t canEditRowAtIndexPath:(NSIndexPath *)p{return [self isCue:p];}
+- (BOOL)tableView:(UITableView *)t canMoveRowAtIndexPath:(NSIndexPath *)p{return [self isCue:p];}
+- (NSIndexPath *)tableView:(UITableView *)t targetIndexPathForMoveFromRowAtIndexPath:(NSIndexPath *)source toProposedIndexPath:(NSIndexPath *)proposed {
+    if(source.section!=proposed.section)return source;NSString *key=[self row:source][@"key"];
+    if([self isCue:proposed]&&[[self row:proposed][@"key"] isEqual:key])return proposed;
+    NSArray *rows=self.groups[source.section];NSInteger first=source.row,last=source.row;while(first>0&&[rows[first-1][@"kind"] isEqual:@"cue"]&&[rows[first-1][@"key"] isEqual:key])first--;while(last+1<(NSInteger)rows.count&&[rows[last+1][@"kind"] isEqual:@"cue"]&&[rows[last+1][@"key"] isEqual:key])last++;
+    return [NSIndexPath indexPathForRow:proposed.row<source.row?first:last inSection:source.section];
+}
+- (void)tableView:(UITableView *)t moveRowAtIndexPath:(NSIndexPath *)from toIndexPath:(NSIndexPath *)to{
+    if(![self isCue:from]||![self isCue:to]||![[self row:from][@"key"] isEqual:[self row:to][@"key"]]){[self refresh];return;}
+    NSInteger a=[self global:from],b=[self global:to];id cue=self.cues[a];[self.cues removeObjectAtIndex:a];[self.cues insertObject:cue atIndex:b];self.sheet[@"position"]=@0;[[CSStore shared] save];[self buildGroups];dispatch_async(dispatch_get_main_queue(),^{[t reloadData];});
+}
+- (void)tableView:(UITableView *)t commitEditingStyle:(UITableViewCellEditingStyle)style forRowAtIndexPath:(NSIndexPath *)p{
+    if(style==UITableViewCellEditingStyleDelete&&[self isCue:p]){NSInteger i=[self global:p];id cue=self.cues[i];Confirm(self,@"Delete cue?",@"Remaining cues will be renumbered and show progress reset.",^{NSUInteger at=[self.cues indexOfObjectIdenticalTo:cue];if(at!=NSNotFound){[self.cues removeObjectAtIndex:at];self.sheet[@"position"]=@0;[[CSStore shared] save];[self refresh];}});}
+}
 @end
 
-@interface CSLibrary : UITableViewController
+@interface CSLibrary : UITableViewController <UISearchBarDelegate>
+@property(nonatomic,strong) UISearchBar *search;
+@property(nonatomic,strong) UIBarButtonItem *filterButton;
+@property(nonatomic,strong) NSArray *visibleSheets;
+@property(nonatomic,assign) NSInteger sortMode;
+@property(nonatomic,strong) NSString *yearFilter;
+@property(nonatomic,strong) NSString *typeFilter;
+@property(nonatomic,assign) NSInteger dateFilter;
 @end
 @implementation CSLibrary
-- (void)viewDidLoad{[super viewDidLoad];self.title=@"CueSheet";self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAdd target:self action:@selector(addSheet)];self.navigationItem.leftBarButtonItem=self.editButtonItem;self.tableView.rowHeight=78;}
+- (void)viewDidLoad{
+    [super viewDidLoad];self.title=@"CueSheet";
+    self.filterButton=[[UIBarButtonItem alloc] initWithTitle:@"Filter / Sort" style:UIBarButtonItemStylePlain target:self action:@selector(filters)];
+    self.navigationItem.rightBarButtonItems=@[[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAdd target:self action:@selector(addSheet)],self.filterButton];
+    self.navigationItem.leftBarButtonItem=self.editButtonItem;self.tableView.rowHeight=96;
+    self.search=[[UISearchBar alloc] initWithFrame:CGRectMake(0,0,self.tableView.bounds.size.width,44)];self.search.placeholder=@"Search name, year, type or position";self.search.delegate=self;self.search.autocapitalizationType=UITextAutocapitalizationTypeNone;self.tableView.tableHeaderView=self.search;self.tableView.keyboardDismissMode=UIScrollViewKeyboardDismissModeOnDrag;
+    NSUserDefaults *d=[NSUserDefaults standardUserDefaults];self.sortMode=[d integerForKey:@"CueSheet.Library.sort"];self.yearFilter=[d stringForKey:@"CueSheet.Library.year"]?:@"";self.typeFilter=[d stringForKey:@"CueSheet.Library.type"]?:@"";self.dateFilter=[d integerForKey:@"CueSheet.Library.date"];
+}
 - (void)viewWillAppear:(BOOL)animated{[super viewWillAppear:animated];[self.navigationController setToolbarHidden:YES animated:animated];[self refresh];}
-- (void)refresh{[self.tableView reloadData];UILabel *l=[UILabel new];l.text=@"Your cue sheets will appear here.\nTap + to create a show.";l.numberOfLines=0;l.textAlignment=NSTextAlignmentCenter;l.textColor=[UIColor grayColor];self.tableView.backgroundView=[CSStore shared].sheets.count?nil:l;}
-- (void)addSheet{NSMutableDictionary *s=NewSheet(@"");ConfigureSheet(self,s,YES,^{[[CSStore shared].sheets addObject:s];[[CSStore shared] save];[self refresh];[self open:s];});}
+- (void)saveFilters{NSUserDefaults *d=[NSUserDefaults standardUserDefaults];[d setInteger:self.sortMode forKey:@"CueSheet.Library.sort"];[d setObject:self.yearFilter?:@"" forKey:@"CueSheet.Library.year"];[d setObject:self.typeFilter?:@"" forKey:@"CueSheet.Library.type"];[d setInteger:self.dateFilter forKey:@"CueSheet.Library.date"];}
+- (void)refresh{
+    NSMutableArray *visible=[NSMutableArray array];NSString *query=Clean(self.search.text);
+    for(NSMutableDictionary *s in [CSStore shared].sheets){
+        NSString *year=Str(s[@"showYear"]),*type=Str(s[@"showType"]);NSDate *date=s[@"createdAt"];
+        if(self.yearFilter.length&&!([self.yearFilter isEqual:@"__unknown"]?!year.length:[year isEqual:self.yearFilter]))continue;
+        if(self.typeFilter.length&&!([self.typeFilter isEqual:@"__unknown"]?!type.length:[type caseInsensitiveCompare:self.typeFilter]==NSOrderedSame))continue;
+        if(self.dateFilter==3&&date)continue;if(self.dateFilter==1||self.dateFilter==2){NSTimeInterval span=(self.dateFilter==1?30.0:365.0)*86400;if(!date||[date timeIntervalSinceNow]<-span)continue;}
+        NSString *haystack=[NSString stringWithFormat:@"%@ %@ %@ %@ %@",s[@"name"],year,type,PositionType(s),CreatedLabel(s)];
+        if(query.length&&[haystack rangeOfString:query options:NSCaseInsensitiveSearch|NSDiacriticInsensitiveSearch].location==NSNotFound)continue;
+        [visible addObject:s];
+    }
+    NSInteger mode=self.sortMode;
+    [visible sortWithOptions:NSSortStable usingComparator:^NSComparisonResult(NSDictionary *a,NSDictionary *b){
+        NSComparisonResult r=NSOrderedSame;
+        if(mode==0||mode==1){NSDate *x=a[@"createdAt"],*y=b[@"createdAt"];if(!x&&y)return NSOrderedDescending;if(x&&!y)return NSOrderedAscending;if(x&&y)r=mode==0?[y compare:x]:[x compare:y];}
+        else if(mode==2||mode==3){r=[Str(a[@"name"]) localizedCaseInsensitiveCompare:Str(b[@"name"])];if(mode==3)r=(NSComparisonResult)(-r);}
+        else if(mode==4||mode==5){NSString *x=Str(a[@"showYear"]),*y=Str(b[@"showYear"]);if(!x.length&&y.length)return NSOrderedDescending;if(x.length&&!y.length)return NSOrderedAscending;r=mode==4?[y compare:x]:[x compare:y];}
+        else if(mode==6){NSString *x=Str(a[@"showType"]),*y=Str(b[@"showType"]);if(!x.length&&y.length)return NSOrderedDescending;if(x.length&&!y.length)return NSOrderedAscending;r=[x localizedCaseInsensitiveCompare:y];}
+        return r==NSOrderedSame?[Str(a[@"name"]) localizedCaseInsensitiveCompare:Str(b[@"name"])]:r;
+    }];
+    self.visibleSheets=visible;[self.tableView reloadData];BOOL active=self.yearFilter.length||self.typeFilter.length||self.dateFilter;self.filterButton.title=active?@"Filter •":@"Filter / Sort";
+    UILabel *l=[UILabel new];l.text=[CSStore shared].sheets.count?@"No shows match your filters.":@"Your cue sheets will appear here.\nTap + to create a show.";l.numberOfLines=0;l.textAlignment=NSTextAlignmentCenter;l.textColor=[UIColor grayColor];self.tableView.backgroundView=visible.count?nil:l;
+}
+- (void)searchBar:(UISearchBar *)searchBar textDidChange:(NSString *)text{[self refresh];}
+- (void)searchBarSearchButtonClicked:(UISearchBar *)searchBar{[searchBar resignFirstResponder];}
+- (void)presentChoices:(NSString *)title choices:(NSArray *)choices selected:(NSInteger)selected done:(void (^)(NSInteger))done{
+    UIAlertController *a=[UIAlertController alertControllerWithTitle:title message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+    for(NSUInteger i=0;i<choices.count;i++){NSString *s=choices[i];if((NSInteger)i==selected)s=[s stringByAppendingString:@" ✓"];[a addAction:[UIAlertAction actionWithTitle:s style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){done(i);}]];}
+    [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];a.popoverPresentationController.barButtonItem=self.filterButton;[self presentViewController:a animated:YES completion:nil];
+}
+- (void)filters{
+    [self.search resignFirstResponder];UIAlertController *a=[UIAlertController alertControllerWithTitle:@"Filter and sort shows" message:@"Filters combine with your search." preferredStyle:UIAlertControllerStyleActionSheet];
+    [a addAction:[UIAlertAction actionWithTitle:@"Sort by…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){[self chooseSort];}]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Creation date…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){[self chooseDate];}]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Show year…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){[self chooseField:@"showYear"];}]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Show type…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){[self chooseField:@"showType"];}]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Clear all filters" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){self.yearFilter=@"";self.typeFilter=@"";self.dateFilter=0;self.search.text=@"";[self saveFilters];[self refresh];}]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];a.popoverPresentationController.barButtonItem=self.filterButton;[self presentViewController:a animated:YES completion:nil];
+}
+- (void)chooseSort{[self presentChoices:@"Sort shows" choices:@[@"Date created · newest first",@"Date created · oldest first",@"Show name · A–Z",@"Show name · Z–A",@"Show year · newest first",@"Show year · oldest first",@"Show type · A–Z"] selected:self.sortMode done:^(NSInteger i){self.sortMode=i;[self saveFilters];[self refresh];}];}
+- (void)chooseDate{[self presentChoices:@"Creation date" choices:@[@"All dates",@"Last 30 days",@"Last 12 months",@"Unknown date"] selected:self.dateFilter done:^(NSInteger i){self.dateFilter=i;[self saveFilters];[self refresh];}];}
+- (void)chooseField:(NSString *)key{
+    NSMutableSet *set=[NSMutableSet set];for(NSDictionary *s in [CSStore shared].sheets){NSString *v=Str(s[key]);if(v.length)[set addObject:v];}
+    NSArray *sorted=[[set allObjects] sortedArrayUsingSelector:@selector(localizedCaseInsensitiveCompare:)];
+    NSMutableArray *values=[NSMutableArray arrayWithObjects:@"",@"__unknown",nil],*labels=[NSMutableArray arrayWithObjects:@"All",@"Not specified",nil];[values addObjectsFromArray:sorted];[labels addObjectsFromArray:sorted];
+    BOOL isYear=[key isEqual:@"showYear"];NSString *current=isYear?self.yearFilter:self.typeFilter;NSUInteger index=[values indexOfObject:current];
+    [self presentChoices:isYear?@"Show year":@"Show type" choices:labels selected:index==NSNotFound?-1:(NSInteger)index done:^(NSInteger i){if(isYear)self.yearFilter=values[i];else self.typeFilter=values[i];[self saveFilters];[self refresh];}];
+}
+- (void)addSheet{[self.search resignFirstResponder];NSMutableDictionary *s=NewSheet(@"");__weak CSLibrary *weakSelf=self;ConfigureSheet(self,s,YES,^{CSLibrary *v=weakSelf;if(!v)return;[[CSStore shared].sheets addObject:s];[[CSStore shared] save];v.yearFilter=@"";v.typeFilter=@"";v.dateFilter=0;v.search.text=@"";[v saveFilters];[v refresh];[v open:s];});}
 - (void)open:(NSMutableDictionary *)s{CSCues *vc=[[CSCues alloc] initWithStyle:UITableViewStylePlain];vc.sheet=s;[self.navigationController pushViewController:vc animated:YES];}
-- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)section{return [CSStore shared].sheets.count;}
-- (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)p{UITableViewCell *c=[t dequeueReusableCellWithIdentifier:@"sheet"];if(!c)c=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"sheet"];NSDictionary *s=[CSStore shared].sheets[p.row];c.textLabel.text=s[@"name"];c.textLabel.font=[UIFont boldSystemFontOfSize:22];c.detailTextLabel.text=[NSString stringWithFormat:@"%lu cues · %ld × %@",(unsigned long)[s[@"cues"] count],(long)PositionCount(s),PositionType(s)];c.accessoryType=UITableViewCellAccessoryDisclosureIndicator;return c;}
-- (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)p{[t deselectRowAtIndexPath:p animated:YES];[self open:[CSStore shared].sheets[p.row]];}
-- (void)tableView:(UITableView *)t commitEditingStyle:(UITableViewCellEditingStyle)style forRowAtIndexPath:(NSIndexPath *)p{if(style==UITableViewCellEditingStyleDelete)Confirm(self,@"Delete cue sheet?",@"This permanently removes all cues in the sheet.",^{[[CSStore shared].sheets removeObjectAtIndex:p.row];[[CSStore shared] save];[self refresh];});}
+- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)section{return self.visibleSheets.count;}
+- (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)p{
+    UITableViewCell *c=[t dequeueReusableCellWithIdentifier:@"sheet"];if(!c)c=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"sheet"];
+    NSDictionary *s=self.visibleSheets[p.row];c.textLabel.text=s[@"name"];c.textLabel.font=[UIFont boldSystemFontOfSize:22];c.textLabel.numberOfLines=1;
+    c.detailTextLabel.text=[NSString stringWithFormat:@"%@\n%lu cues · %ld × %@",ShowMetadata(s),(unsigned long)[s[@"cues"] count],(long)PositionCount(s),PositionType(s)];c.detailTextLabel.numberOfLines=2;c.accessoryType=UITableViewCellAccessoryDisclosureIndicator;return c;
+}
+- (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)p{[t deselectRowAtIndexPath:p animated:YES];[self.search resignFirstResponder];[self open:self.visibleSheets[p.row]];}
+- (void)tableView:(UITableView *)t commitEditingStyle:(UITableViewCellEditingStyle)style forRowAtIndexPath:(NSIndexPath *)p{if(style==UITableViewCellEditingStyleDelete){id sheet=self.visibleSheets[p.row];Confirm(self,@"Delete cue sheet?",@"This permanently removes all cues in the sheet.",^{NSUInteger at=[[CSStore shared].sheets indexOfObjectIdenticalTo:sheet];if(at!=NSNotFound){[[CSStore shared].sheets removeObjectAtIndex:at];[[CSStore shared] save];[self refresh];}});}}
 @end
 
 @interface CSApp : UIResponder <UIApplicationDelegate>
