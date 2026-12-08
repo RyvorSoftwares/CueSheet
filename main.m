@@ -106,9 +106,9 @@ static void Confirm(UIViewController *vc, NSString *heading, NSString *message, 
     self.actField=[self field:@"Act number" value:[NSString stringWithFormat:@"%ld",(long)Act(seed)] numeric:YES];[self addField:self.actField label:@"ACT"];
     self.sceneField=[self field:@"Scene number" value:[NSString stringWithFormat:@"%ld",(long)Scene(seed)] numeric:YES];[self addField:self.sceneField label:@"SCENE"];
     if(self.cue){self.following=[UISwitch new];[self addField:self.following label:@"MOVE THIS AND FOLLOWING CUES IN THE ORIGINAL SCENE"];}
+    self.triggerField=[self field:@"e.g. On entrance" value:Str(self.cue[@"trigger"]) numeric:NO];[self addField:self.triggerField label:@"SHARED TRIGGER / STANDBY"];
     self.spotControl=[[UISegmentedControl alloc] initWithItems:@[@"Spot 1",@"Spot 2"]];self.spotControl.selectedSegmentIndex=Spot(seed[@"spot"])-1;[self.spotControl addTarget:self action:@selector(spotChanged) forControlEvents:UIControlEventValueChanged];[self addField:self.spotControl label:@"PRIMARY SPOT"];
     self.actionField=[self field:@"e.g. Pick up Comics" value:Str(self.cue[@"title"]) numeric:NO];[self addField:self.actionField label:@"PRIMARY ACTION"];
-    self.triggerField=[self field:@"e.g. On entrance" value:Str(self.cue[@"trigger"]) numeric:NO];[self addField:self.triggerField label:@"SHARED TRIGGER / STANDBY"];
     self.notesField=[self notes:Str(self.cue[@"notes"])];[self addField:self.notesField label:@"PRIMARY NOTES (OPTIONAL)"];
     self.otherField=[self field:@"Leave blank if no new action" value:Str(self.cue[@"otherTitle"]) numeric:NO];[self addField:self.otherField label:@"OTHER SPOT ACTION (OPTIONAL)"];
     self.otherNotes=[self notes:Str(self.cue[@"otherNotes"])];[self addField:self.otherNotes label:@"OTHER SPOT NOTES (OPTIONAL)"];
@@ -158,6 +158,7 @@ static void Confirm(UIViewController *vc, NSString *heading, NSString *message, 
 @property(nonatomic,strong) UIButton *otherToggle;
 @property(nonatomic,strong) UITextView *body;
 @property(nonatomic,strong) UITextView *otherBody;
+@property(nonatomic,strong) UITextView *triggerBody;
 @property(nonatomic,strong) UIButton *previous;
 @property(nonatomic,strong) UIButton *next;
 @property(nonatomic,assign) BOOL oldIdle;
@@ -170,7 +171,7 @@ static void Confirm(UIViewController *vc, NSString *heading, NSString *message, 
     self.sectionLabel=[self label:20 color:[UIColor lightGrayColor]];self.counter=[self label:26 color:[UIColor colorWithRed:0.49 green:0.85 blue:0.80 alpha:1]];
     self.spotControl=[[UISegmentedControl alloc] initWithItems:@[@"I'm Spot 1",@"I'm Spot 2"]];self.spotControl.tintColor=[UIColor colorWithRed:0.49 green:0.85 blue:0.80 alpha:1];self.spotControl.selectedSegmentIndex=Spot(self.sheet[@"mySpot"])-1;[self.spotControl addTarget:self action:@selector(changeSpot) forControlEvents:UIControlEventValueChanged];[self.view addSubview:self.spotControl];
     self.otherToggle=[self button:@"Other spot" action:@selector(toggleOther) color:[UIColor colorWithWhite:0.22 alpha:1]];self.otherToggle.titleLabel.font=[UIFont systemFontOfSize:15];
-    self.body=[self panel];self.otherBody=[self panel];self.previous=[self button:@"Previous" action:@selector(back) color:[UIColor colorWithWhite:0.22 alpha:1]];self.next=[self button:@"GO / Next" action:@selector(advance) color:Accent()];
+    self.triggerBody=[self panel];self.triggerBody.backgroundColor=[UIColor colorWithWhite:0.19 alpha:1];self.triggerBody.textContainerInset=UIEdgeInsetsMake(10,12,10,12);self.body=[self panel];self.otherBody=[self panel];self.previous=[self button:@"Previous" action:@selector(back) color:[UIColor colorWithWhite:0.22 alpha:1]];self.next=[self button:@"GO / Next" action:@selector(advance) color:Accent()];
     self.navigationItem.rightBarButtonItems=@[[[UIBarButtonItem alloc] initWithTitle:@"Jump" style:UIBarButtonItemStylePlain target:self action:@selector(jump)],[[UIBarButtonItem alloc] initWithTitle:@"Restart" style:UIBarButtonItemStylePlain target:self action:@selector(restart)]];
     [self render];
 }
@@ -182,7 +183,9 @@ static void Confirm(UIViewController *vc, NSString *heading, NSString *message, 
     self.sectionLabel.frame=CGRectMake(pad,top+6,w-2*pad,27);self.counter.frame=CGRectMake(pad,top+34,w-2*pad,34);
     CGFloat cw=MIN(360,w-2*pad),toggleW=MIN(160,cw*.42),x=(w-cw)/2;
     self.spotControl.frame=CGRectMake(x,top+73,cw-toggleW-8,34);self.otherToggle.frame=CGRectMake(x+cw-toggleW,top+73,toggleW,34);
-    CGFloat y=top+119,end=h-bottom-bh-2*pad,avail=MAX(1,end-y),width=w-2*pad;
+    CGFloat y=top+119,end=h-bottom-bh-2*pad,width=w-2*pad;
+    if(!self.triggerBody.hidden){CGFloat total=MAX(1,end-y);CGFloat desired=[self.triggerBody sizeThatFits:CGSizeMake(width,CGFLOAT_MAX)].height;CGFloat th=MIN(MAX(64,desired),MAX(44,total*.38));self.triggerBody.frame=CGRectMake(pad,y,width,th);self.triggerBody.scrollEnabled=desired>th;y+=th+10;}
+    CGFloat avail=MAX(1,end-y);
     if(self.otherBody.hidden)self.body.frame=CGRectMake(pad,y,width,avail);
     else if(w>=700){CGFloat left=(width-12)*.60;self.body.frame=CGRectMake(pad,y,left,avail);self.otherBody.frame=CGRectMake(pad+left+12,y,width-left-12,avail);}
     else{CGFloat primary=(avail-10)*.60;self.body.frame=CGRectMake(pad,y,width,MAX(1,primary));self.otherBody.frame=CGRectMake(pad,y+primary+10,width,MAX(1,avail-primary-10));}
@@ -196,7 +199,6 @@ static void Confirm(UIViewController *vc, NSString *heading, NSString *message, 
     NSDictionary *c=cues[p];NSString *action=SpotTitle(c,spot),*notes=SpotNotes(c,spot);
     if(action.length){line(@"CURRENT ACTION\n",14,muted,YES);line([action stringByAppendingString:@"\n\n"],primary?34:27,white,YES);}
     else {line(@"No new action at this cue.\n\n",primary?28:24,muted,YES);}
-    if(Str(c[@"trigger"]).length){line(@"SHARED TRIGGER / STANDBY\n",14,muted,YES);line([Str(c[@"trigger"]) stringByAppendingString:@"\n\n"],21,white,NO);}
     if(notes.length){line(@"NOTES\n",14,muted,YES);line([notes stringByAppendingString:@"\n\n"],21,white,NO);}
     if(!action.length){for(NSInteger i=p-1;i>=0;i--){NSString *last=SpotTitle(cues[i],spot);if(last.length){line(@"LAST RECORDED ACTION (REFERENCE)\n",14,muted,YES);line([NSString stringWithFormat:@"Cue %ld · %@\n\n",(long)i+1,last],20,muted,NO);break;}}}
     BOOL found=NO;for(NSInteger i=p+1;i<n;i++){NSString *next=SpotTitle(cues[i],spot);if(next.length){line(@"UP NEXT FOR THIS SPOT\n",14,muted,YES);line([NSString stringWithFormat:@"Cue %ld · %@\n%@",(long)i+1,SectionName(cues[i]),next],21,muted,NO);found=YES;break;}}
@@ -205,6 +207,11 @@ static void Confirm(UIViewController *vc, NSString *heading, NSString *message, 
 - (void)render {
     NSArray *cues=self.sheet[@"cues"];NSInteger n=cues.count,p=MAX(0,MIN([self.sheet[@"position"] integerValue],n)),spot=Spot(self.sheet[@"mySpot"]);self.sheet[@"position"]=@(p);
     self.sectionLabel.text=p<n?SectionName(cues[p]):@" ";self.counter.text=p<n?[NSString stringWithFormat:@"CUE %ld OF %ld",(long)p+1,(long)n]:(n?@"SHOW COMPLETE":@"NO CUES");
+    NSString *trigger=p<n?Str(cues[p][@"trigger"]):@"";
+    self.triggerBody.hidden=!trigger.length;
+    NSMutableAttributedString *triggerText=[[NSMutableAttributedString alloc] initWithString:@"SHARED TRIGGER / STANDBY\n" attributes:@{NSFontAttributeName:[UIFont boldSystemFontOfSize:14],NSForegroundColorAttributeName:[UIColor colorWithRed:.49 green:.85 blue:.80 alpha:1]}];
+    [triggerText appendAttributedString:[[NSAttributedString alloc] initWithString:trigger attributes:@{NSFontAttributeName:[UIFont boldSystemFontOfSize:26],NSForegroundColorAttributeName:[UIColor whiteColor]}]];
+    self.triggerBody.attributedText=triggerText;[self.triggerBody setContentOffset:CGPointZero animated:NO];
     self.body.attributedText=[self panelText:cues position:p spot:spot primary:YES];self.otherBody.attributedText=[self panelText:cues position:p spot:3-spot primary:NO];
     self.otherBody.hidden=![self.sheet[@"showOther"] boolValue];[self.otherToggle setTitle:self.otherBody.hidden?@"Show other":@"Hide other" forState:UIControlStateNormal];self.spotControl.selectedSegmentIndex=spot-1;
     [self.body setContentOffset:CGPointZero animated:NO];[self.otherBody setContentOffset:CGPointZero animated:NO];self.previous.enabled=p>0;self.next.enabled=p<n;self.previous.alpha=p>0?1:.5;self.next.alpha=p<n?1:.5;[self.view setNeedsLayout];[[CSStore shared] save];
@@ -217,6 +224,39 @@ static void Confirm(UIViewController *vc, NSString *heading, NSString *message, 
 - (void)jump {CSJump *v=[[CSJump alloc] initWithStyle:UITableViewStylePlain];v.cues=self.sheet[@"cues"];__weak CSShow *weakSelf=self;v.selected=^(NSInteger i){CSShow *s=weakSelf;if(s){s.sheet[@"position"]=@(i);[s render];}};UINavigationController *nav=[[UINavigationController alloc] initWithRootViewController:v];nav.modalPresentationStyle=UIModalPresentationFormSheet;[self presentViewController:nav animated:YES completion:nil];}
 @end
 
+static NSAttributedString *CueRowText(NSDictionary *cue,NSInteger number) {
+    NSMutableAttributedString *text=[NSMutableAttributedString new];
+    NSMutableParagraphStyle *paragraph=[NSMutableParagraphStyle new];paragraph.lineBreakMode=NSLineBreakByWordWrapping;paragraph.paragraphSpacing=4;
+    void (^append)(NSString *,CGFloat,UIColor *,BOOL)=^(NSString *s,CGFloat size,UIColor *color,BOOL bold){
+        if(text.length)[text appendAttributedString:[[NSAttributedString alloc] initWithString:@"\n" attributes:@{NSFontAttributeName:[UIFont systemFontOfSize:16]}]];
+        [text appendAttributedString:[[NSAttributedString alloc] initWithString:s attributes:@{NSFontAttributeName:bold?[UIFont boldSystemFontOfSize:size]:[UIFont systemFontOfSize:size],NSForegroundColorAttributeName:color,NSParagraphStyleAttributeName:paragraph}]];
+    };
+    append([NSString stringWithFormat:@"Cue %ld",(long)number],20,Ink(),YES);
+    NSString *trigger=Str(cue[@"trigger"]);if(trigger.length)append([@"Trigger / standby · " stringByAppendingString:trigger],18,Accent(),YES);
+    for(NSInteger spot=1;spot<=2;spot++){
+        NSString *action=SpotTitle(cue,spot),*notes=SpotNotes(cue,spot);
+        if(action.length)append([NSString stringWithFormat:@"Spot %ld · %@",(long)spot,action],18,Ink(),YES);
+        if(notes.length)append([NSString stringWithFormat:@"Spot %ld notes · %@",(long)spot,notes],16,[UIColor darkGrayColor],NO);
+    }
+    return text;
+}
+static CGFloat CueTextWidth(CGFloat tableWidth,BOOL editing){return MAX(40,tableWidth-(editing?144:72));}
+static CGFloat CueTextHeight(NSAttributedString *text,CGFloat width){
+    CGRect r=[text boundingRectWithSize:CGSizeMake(width,CGFLOAT_MAX) options:NSStringDrawingUsesLineFragmentOrigin|NSStringDrawingUsesFontLeading context:nil];
+    return ceil(r.size.height)+4;
+}
+@interface CSFullCueCell : UITableViewCell
+@property(nonatomic,strong) UILabel *fullLabel;
+@property(nonatomic,assign) CGFloat tableWidth;
+@property(nonatomic,assign) BOOL cueEditing;
+@end
+@implementation CSFullCueCell
+- (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)identifier {
+    if((self=[super initWithStyle:UITableViewCellStyleDefault reuseIdentifier:identifier])){self.fullLabel=[UILabel new];self.fullLabel.numberOfLines=0;self.fullLabel.lineBreakMode=NSLineBreakByWordWrapping;[self.contentView addSubview:self.fullLabel];self.accessoryType=UITableViewCellAccessoryDisclosureIndicator;self.editingAccessoryType=UITableViewCellAccessoryNone;}return self;
+}
+- (void)layoutSubviews{[super layoutSubviews];CGFloat width=CueTextWidth(self.tableWidth,self.cueEditing);self.fullLabel.frame=CGRectMake(12,10,width,MAX(0,self.contentView.bounds.size.height-20));}
+@end
+
 @interface CSCues : UITableViewController
 @property(nonatomic,strong) NSMutableDictionary *sheet;
 @property(nonatomic,strong) NSMutableArray *starts;
@@ -224,7 +264,7 @@ static void Confirm(UIViewController *vc, NSString *heading, NSString *message, 
 @end
 @implementation CSCues
 - (NSMutableArray *)cues{return self.sheet[@"cues"];}
-- (void)viewDidLoad {[super viewDidLoad];self.title=self.sheet[@"name"];self.tableView.rowHeight=UITableViewAutomaticDimension;self.tableView.estimatedRowHeight=85;self.addButton=[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAdd target:self action:@selector(addMenu)];self.navigationItem.rightBarButtonItems=@[self.addButton,self.editButtonItem];self.toolbarItems=@[[[UIBarButtonItem alloc] initWithTitle:@"Rename sheet" style:UIBarButtonItemStylePlain target:self action:@selector(rename)],[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:nil],[[UIBarButtonItem alloc] initWithTitle:@"Show mode" style:UIBarButtonItemStyleDone target:self action:@selector(show)]];}
+- (void)viewDidLoad {[super viewDidLoad];self.title=self.sheet[@"name"];self.tableView.rowHeight=85;self.tableView.estimatedRowHeight=0;self.addButton=[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAdd target:self action:@selector(addMenu)];self.navigationItem.rightBarButtonItems=@[self.addButton,self.editButtonItem];self.toolbarItems=@[[[UIBarButtonItem alloc] initWithTitle:@"Rename sheet" style:UIBarButtonItemStylePlain target:self action:@selector(rename)],[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:nil],[[UIBarButtonItem alloc] initWithTitle:@"Show mode" style:UIBarButtonItemStyleDone target:self action:@selector(show)]];}
 - (void)viewWillAppear:(BOOL)animated{[super viewWillAppear:animated];[self.navigationController setToolbarHidden:NO animated:animated];[self refresh];}
 - (void)viewWillDisappear:(BOOL)animated{[super viewWillDisappear:animated];[self.navigationController setToolbarHidden:YES animated:animated];}
 - (void)refresh {self.starts=[NSMutableArray array];for(NSUInteger i=0;i<self.cues.count;i++)if(i==0||!SameSection(self.cues[i],self.cues[i-1]))[self.starts addObject:@(i)];[self.tableView reloadData];((UIBarButtonItem *)self.toolbarItems.lastObject).enabled=self.cues.count>0;UILabel *empty=[UILabel new];empty.text=@"No cues yet. Tap + to add Cue 1.";empty.textAlignment=NSTextAlignmentCenter;empty.textColor=[UIColor grayColor];empty.numberOfLines=0;self.tableView.backgroundView=self.cues.count?nil:empty;}
@@ -260,9 +300,17 @@ static void Confirm(UIViewController *vc, NSString *heading, NSString *message, 
 - (NSInteger)global:(NSIndexPath *)p{return [self start:p.section]+p.row;}
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)section{return [self end:section]-[self start:section];}
 - (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)section{return SectionName(self.cues[[self start:section]]);}
+- (CGFloat)tableView:(UITableView *)t heightForRowAtIndexPath:(NSIndexPath *)p{
+    NSInteger i=[self global:p];NSAttributedString *text=CueRowText(self.cues[i],i+1);
+    return MAX(54,CueTextHeight(text,CueTextWidth(t.bounds.size.width,self.isEditing))+24);
+}
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)path {
-    UITableViewCell *c=[t dequeueReusableCellWithIdentifier:@"cue"];if(!c)c=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"cue"];NSInteger i=[self global:path];NSDictionary *cue=self.cues[i];NSString *one=SpotTitle(cue,1),*two=SpotTitle(cue,2);
-    c.textLabel.text=[NSString stringWithFormat:@"Cue %ld   %@",(long)i+1,Str(cue[@"title"])];c.textLabel.font=[UIFont boldSystemFontOfSize:20];c.textLabel.numberOfLines=0;c.textLabel.textColor=Ink();NSMutableArray *detail=[NSMutableArray array];if(one.length)[detail addObject:[NSString stringWithFormat:@"Spot 1 · %@",one]];if(two.length)[detail addObject:[NSString stringWithFormat:@"Spot 2 · %@",two]];if(Str(cue[@"trigger"]).length)[detail addObject:[NSString stringWithFormat:@"Trigger · %@",cue[@"trigger"]]];c.detailTextLabel.text=[detail componentsJoinedByString:@"\n"];c.detailTextLabel.font=[UIFont systemFontOfSize:16];c.detailTextLabel.numberOfLines=0;c.accessoryType=UITableViewCellAccessoryDisclosureIndicator;return c;
+    CSFullCueCell *c=[t dequeueReusableCellWithIdentifier:@"fullCue"];if(!c)c=[[CSFullCueCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"fullCue"];
+    NSInteger i=[self global:path];c.fullLabel.attributedText=CueRowText(self.cues[i],i+1);c.tableWidth=t.bounds.size.width;c.cueEditing=self.isEditing;[c setNeedsLayout];return c;
+}
+- (void)setEditing:(BOOL)editing animated:(BOOL)animated{[super setEditing:editing animated:animated];[self.tableView reloadData];}
+- (void)viewWillTransitionToSize:(CGSize)size withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator{
+    [super viewWillTransitionToSize:size withTransitionCoordinator:coordinator];[coordinator animateAlongsideTransition:nil completion:^(id<UIViewControllerTransitionCoordinatorContext> context){[self.tableView reloadData];}];
 }
 - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)p{[t deselectRowAtIndexPath:p animated:YES];[self editCueAt:[self global:p] defaults:nil];}
 - (BOOL)tableView:(UITableView *)t canMoveRowAtIndexPath:(NSIndexPath *)p{return YES;}

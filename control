@@ -1,6 +1,6 @@
 Package: uk.co.ryvor.cuesheet
 Name: CueSheet
-Version: 1.1.0
+Version: 1.1.1
 Architecture: iphoneos-arm
 Description: Offline theatre cue sheets with acts, scenes and dual spotlight show mode.
 Maintainer: Ryvor Softwares

@@ -2,6 +2,12 @@
 
 An offline theatre cue-sheet manager for jailbroken iPads (iOS 9, ARMv7, rootful).
 
+## Version 1.1.1
+
+- Cue-list rows are explicitly measured to fit full multiline actions, notes and shared trigger text on legacy UIKit. Heights recalculate on rotation and when editing.
+- Shared trigger / standby appears above both spots in the editor, cue list and live show. Show mode displays it once in a full-width panel, independently scrollable for very long text.
+- No changes to the stored cue schema or package identity.
+
 ## Version 1.1.0
 
 - Acts and scenes are numeric sections sorted in show order. Tap + to add a cue, new scene or new act. Edit a cue to move it; enable the following-cues switch to split an existing scene. Drag within a section to reorder. Cue numbers remain global.
