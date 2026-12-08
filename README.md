@@ -2,6 +2,14 @@
 
 An offline theatre cue-sheet manager for jailbroken iPads (iOS 9, ARMv7, rootful).
 
+## Version 1.1.0
+
+- Acts and scenes are numeric sections sorted in show order. Tap + to add a cue, new scene or new act. Edit a cue to move it; enable the following-cues switch to split an existing scene. Drag within a section to reorder. Cue numbers remain global.
+- Each timeline cue has a primary spotlight, shared trigger, optional other spotlight action and independent notes. The show uses one shared timeline; GO advances both panels, never two unrelated counters. Missing actions show no new action, with the last recorded action clearly marked as reference.
+- In show mode select Spot 1 or Spot 2, show/hide the other panel, and jump to the first cue of a scene. Preferences and position are stored per sheet.
+- In-place migration retains the same package ID, bundle ID and preference key. A one-time untouched backup of legacy data is saved under CueSheet.Library.before1.1. Old cues default to Act 1 Scene 1 and Spot 2, except sheets with 'Spot 1' in their name. Existing cue text and progress are retained. No cross-device sync.
+- Upgrade from 1.0.0 without uninstalling. Test migration on a rehearsal copy before live use.
+
 ## Use
 
 - Tap + to create a named show / cue sheet.
@@ -28,6 +36,8 @@ Target: https://github.com/RyvorSoftwares/Zebra-Repo and https://zebra.ryvor.co.
 Copy the verified .deb into the ZebraRepo package directory, regenerate Packages / Packages.gz / Packages.bz2 and Release using that repository's indexing script, then deploy the updated repository to its Cloudflare Pages project. Never publish an unsuccessful or unverified build. Set a fine-grained GitHub token with Contents read/write for Zebra-Repo as ZEBRA_REPO_TOKEN in CueSheet to automate transfer after package verification. Zebra-Repo requires CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID for its deployment workflow.
 
 ## Manual acceptance test
+
+Upgrade a populated 1.0.0 install and verify cue count, text, notes and progress. Split a scene midway using the following-cues option; edit spot assignments; set both spots on one cue; switch operator role and hide/show the other panel; jump between scenes and confirm persisted preferences after relaunch. Test both orientations and long notes.
 
 1. Install on a jailbroken iPad 2; launch from the Home Screen.
 2. Create two sheets, add three cues to each, edit notes and reorder/delete.
