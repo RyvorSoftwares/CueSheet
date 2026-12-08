@@ -315,6 +315,10 @@ static void ConfigureSheet(UIViewController *vc,NSMutableDictionary *sheet,BOOL 
 @property(nonatomic,strong) UITextView *body;
 @property(nonatomic,strong) UITextView *otherBody;
 @property(nonatomic,strong) UITextView *triggerBody;
+@property(nonatomic,strong) UILabel *upNextHeading;
+@property(nonatomic,strong) UITextView *upNextTrigger;
+@property(nonatomic,strong) UITextView *upNextMine;
+@property(nonatomic,strong) UITextView *upNextOthers;
 @property(nonatomic,strong) UIButton *previous;
 @property(nonatomic,strong) UIButton *next;
 @property(nonatomic,assign) BOOL oldIdle;
@@ -328,11 +332,14 @@ static void ConfigureSheet(UIViewController *vc,NSMutableDictionary *sheet,BOOL 
     self.positionButton=[self button:@"Your position" action:@selector(choosePosition) color:ActionFill()];self.positionButton.titleLabel.font=[UIFont boldSystemFontOfSize:16];self.positionButton.titleLabel.adjustsFontSizeToFitWidth=YES;self.positionButton.titleLabel.minimumScaleFactor=.55;
     self.otherToggle=[self button:@"Other spot" action:@selector(toggleOther) color:Raised()];self.otherToggle.titleLabel.font=[UIFont systemFontOfSize:15];
     self.triggerBody=[self panel];self.triggerBody.backgroundColor=Raised();self.triggerBody.textContainerInset=UIEdgeInsetsMake(10,12,10,12);self.body=[self panel];self.otherBody=[self panel];self.previous=[self button:@"Previous" action:@selector(back) color:Raised()];self.next=[self button:@"GO / Next" action:@selector(advance) color:ActionFill()];
+    self.upNextHeading=[self label:14 color:Muted()];self.upNextHeading.textAlignment=NSTextAlignmentLeft;self.upNextHeading.minimumScaleFactor=.65;
+    self.upNextTrigger=[self panel];self.upNextMine=[self panel];self.upNextOthers=[self panel];
+    for(UITextView *v in @[self.upNextTrigger,self.upNextMine,self.upNextOthers]){v.backgroundColor=Raised();v.textContainerInset=UIEdgeInsetsMake(7,8,7,8);v.textContainer.lineFragmentPadding=0;v.layer.cornerRadius=6;v.scrollEnabled=YES;}
     self.navigationItem.rightBarButtonItems=@[[[UIBarButtonItem alloc] initWithTitle:@"Jump" style:UIBarButtonItemStylePlain target:self action:@selector(jump)],[[UIBarButtonItem alloc] initWithTitle:@"Restart" style:UIBarButtonItemStylePlain target:self action:@selector(restart)]];
     UITapGestureRecognizer *tap=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapCue:)];
     tap.delegate=self;tap.numberOfTapsRequired=1;tap.numberOfTouchesRequired=1;tap.cancelsTouchesInView=YES;
     // Do not turn vertical scrolling of long instructions into cue advances.
-    for(UITextView *panel in @[self.body,self.otherBody,self.triggerBody])[tap requireGestureRecognizerToFail:panel.panGestureRecognizer];
+    for(UITextView *panel in @[self.body,self.otherBody,self.triggerBody,self.upNextTrigger,self.upNextMine,self.upNextOthers])[tap requireGestureRecognizerToFail:panel.panGestureRecognizer];
     [self.view addGestureRecognizer:tap];
     self.previous.accessibilityHint=@"Previous cue. You can also tap the left third of the show.";
     self.next.accessibilityHint=@"Next cue. You can also tap the right two thirds of the show.";
@@ -359,6 +366,17 @@ static void ConfigureSheet(UIViewController *vc,NSMutableDictionary *sheet,BOOL 
     CGFloat cw=MIN(580,w-2*pad),toggleW=MIN(160,cw*.42),x=(w-cw)/2;
     self.positionButton.frame=CGRectMake(x,top+73,self.otherToggle.hidden?cw:cw-toggleW-8,34);self.otherToggle.frame=CGRectMake(x+cw-toggleW,top+73,toggleW,34);
     CGFloat y=top+119,end=h-bottom-bh-2*pad,width=w-2*pad;
+    // The preview is anchored above the existing navigation buttons. Use a compact strip in landscape.
+    if(!self.upNextHeading.hidden){
+        CGFloat remaining=MAX(1,end-y),stripH=MIN(112,MAX(54,remaining*.24)),headingH=19,gap=6;
+        CGFloat stripY=end-stripH;
+        self.upNextHeading.frame=CGRectMake(pad,stripY-headingH-3,width,headingH);
+        CGFloat column=(width-gap*(self.upNextOthers.hidden?1:2))/(self.upNextOthers.hidden?2:3);
+        self.upNextTrigger.frame=CGRectMake(pad,stripY,column,stripH);
+        self.upNextMine.frame=CGRectMake(pad+column+gap,stripY,column,stripH);
+        self.upNextOthers.frame=CGRectMake(pad+2*(column+gap),stripY,column,stripH);
+        end=MAX(y+1,stripY-headingH-11);
+    }
     if(!self.triggerBody.hidden){CGFloat total=MAX(1,end-y);CGFloat desired=[self.triggerBody sizeThatFits:CGSizeMake(width,CGFLOAT_MAX)].height;CGFloat th=MIN(MAX(64,desired),MAX(44,total*.38));self.triggerBody.frame=CGRectMake(pad,y,width,th);self.triggerBody.scrollEnabled=desired>th;y+=th+10;}
     CGFloat avail=MAX(1,end-y);
     if(self.otherBody.hidden)self.body.frame=CGRectMake(pad,y,width,avail);
@@ -376,8 +394,25 @@ static void ConfigureSheet(UIViewController *vc,NSMutableDictionary *sheet,BOOL 
     else {line(@"No new action at this cue.\n\n",primary?28:24,muted,YES);}
     if(notes.length){line(@"NOTES\n",14,muted,YES);line([notes stringByAppendingString:@"\n\n"],21,white,NO);}
     if(!action.length){for(NSInteger i=p-1;i>=0;i--){NSString *last=SpotTitle(cues[i],spot);if(last.length){line(@"LAST RECORDED ACTION (REFERENCE)\n",14,muted,YES);line([NSString stringWithFormat:@"Cue %ld · %@\n\n",(long)i+1,last],20,muted,NO);break;}}}
-    BOOL found=NO;for(NSInteger i=p+1;i<n;i++){NSString *next=SpotTitle(cues[i],spot);if(next.length){line(@"UP NEXT FOR THIS POSITION\n",14,muted,YES);line([NSString stringWithFormat:@"Cue %ld · %@\n%@",(long)i+1,SectionName(cues[i]),next],21,muted,NO);found=YES;break;}}
-    if(!found)line(@"No further actions for this position.",18,muted,NO);return text;
+    return text;
+}
+- (void)appendPreview:(NSMutableAttributedString *)text title:(NSString *)title value:(NSString *)value color:(UIColor *)color{
+    if(text.length)[text appendAttributedString:[[NSAttributedString alloc] initWithString:@"\n\n" attributes:@{NSFontAttributeName:[UIFont systemFontOfSize:12]}]];
+    [text appendAttributedString:[[NSAttributedString alloc] initWithString:[title stringByAppendingString:@"\n"] attributes:@{NSFontAttributeName:[UIFont boldSystemFontOfSize:12],NSForegroundColorAttributeName:color}]];
+    [text appendAttributedString:[[NSAttributedString alloc] initWithString:value attributes:@{NSFontAttributeName:[UIFont boldSystemFontOfSize:16],NSForegroundColorAttributeName:Ink()}]];
+}
+- (void)renderUpcoming:(NSArray *)cues position:(NSInteger)p spot:(NSInteger)spot{
+    BOOL visible=p<(NSInteger)cues.count;
+    self.upNextHeading.hidden=!visible;self.upNextTrigger.hidden=!visible;self.upNextMine.hidden=!visible;self.upNextOthers.hidden=!visible||self.otherBody.hidden;
+    if(!visible)return;
+    BOOL hasNext=p+1<(NSInteger)cues.count;NSDictionary *up=hasNext?cues[p+1]:nil;
+    self.upNextHeading.text=hasNext?[NSString stringWithFormat:@"UP NEXT · CUE %ld · %@",(long)p+2,SectionName(up)]:@"UP NEXT · END OF SHOW";
+    NSMutableAttributedString *trigger=[NSMutableAttributedString new],*mine=[NSMutableAttributedString new],*others=[NSMutableAttributedString new];
+    NSString *t=Str(up[@"trigger"]);[self appendPreview:trigger title:@"TRIGGER / STANDBY" value:hasNext?(t.length?t:@"No trigger recorded"):@"Show complete" color:Muted()];
+    NSString *a=SpotTitle(up,spot);[self appendPreview:mine title:[PositionName(self.sheet,spot) uppercaseString] value:hasNext?(a.length?a:@"No new action"):@"—" color:Accent()];
+    for(NSInteger i=1;i<=PositionCount(self.sheet);i++){if(i==spot)continue;NSString *action=SpotTitle(up,i);[self appendPreview:others title:[PositionName(self.sheet,i) uppercaseString] value:hasNext?(action.length?action:@"No new action"):@"—" color:Muted()];}
+    self.upNextTrigger.attributedText=trigger;self.upNextMine.attributedText=mine;self.upNextOthers.attributedText=others;
+    for(UITextView *v in @[self.upNextTrigger,self.upNextMine,self.upNextOthers])[v setContentOffset:CGPointZero animated:NO];
 }
 - (void)render {
     NSArray *cues=self.sheet[@"cues"];NSInteger n=cues.count,p=MAX(0,MIN([self.sheet[@"position"] integerValue],n)),spot=SelectedPosition(self.sheet);self.sheet[@"position"]=@(p);
@@ -393,6 +428,7 @@ static void ConfigureSheet(UIViewController *vc,NSMutableDictionary *sheet,BOOL 
     self.otherBody.attributedText=others;
     self.otherToggle.hidden=PositionCount(self.sheet)==1;
     self.otherBody.hidden=self.otherToggle.hidden||![self.sheet[@"showOther"] boolValue];
+    [self renderUpcoming:cues position:p spot:spot];
     [self.otherToggle setTitle:self.otherBody.hidden?@"Show others":@"Hide others" forState:UIControlStateNormal];
     [self.positionButton setTitle:[@"I'm " stringByAppendingString:PositionName(self.sheet,spot)] forState:UIControlStateNormal];
     [self.body setContentOffset:CGPointZero animated:NO];[self.otherBody setContentOffset:CGPointZero animated:NO];self.previous.enabled=p>0;self.next.enabled=p<n;self.previous.alpha=p>0?1:.5;self.next.alpha=p<n?1:.5;[self.view setNeedsLayout];[[CSStore shared] save];
@@ -883,7 +919,7 @@ static NSDictionary *DecodePairing(NSString *input){
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)p{
     UITableViewCell *c=[t dequeueReusableCellWithIdentifier:@"sheet"];if(!c)c=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"sheet"];
     NSDictionary *s=self.visibleSheets[p.row];c.textLabel.text=s[@"name"];c.textLabel.font=[UIFont boldSystemFontOfSize:22];c.textLabel.numberOfLines=1;
-    NSInteger p=[s[@"position"] integerValue];NSUInteger count=[s[@"cues"] count];NSString *resume=p>0&&p<(NSInteger)count?[NSString stringWithFormat:@" · Resume %ld",(long)p+1]:p>0&&p==(NSInteger)count?@" · Complete":@"";c.detailTextLabel.text=[NSString stringWithFormat:@"%@\n%lu cues · %ld × %@%@%@",ShowMetadata(s),(unsigned long)count,(long)PositionCount(s),PositionType(s),s[@"syncServer"]?(DirtySheet(s)?@" · Local edits":@" · Linked"):@"",resume];c.detailTextLabel.numberOfLines=2;c.accessoryType=UITableViewCellAccessoryDisclosureIndicator;return c;
+    NSInteger progress=[s[@"position"] integerValue];NSUInteger count=[s[@"cues"] count];NSString *resume=progress>0&&progress<(NSInteger)count?[NSString stringWithFormat:@" · Resume %ld",(long)progress+1]:progress>0&&progress==(NSInteger)count?@" · Complete":@"";c.detailTextLabel.text=[NSString stringWithFormat:@"%@\n%lu cues · %ld × %@%@%@",ShowMetadata(s),(unsigned long)count,(long)PositionCount(s),PositionType(s),s[@"syncServer"]?(DirtySheet(s)?@" · Local edits":@" · Linked"):@"",resume];c.detailTextLabel.numberOfLines=2;c.accessoryType=UITableViewCellAccessoryDisclosureIndicator;return c;
 }
 - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)p{[t deselectRowAtIndexPath:p animated:YES];[self.search resignFirstResponder];[self open:self.visibleSheets[p.row]];}
 - (void)tableView:(UITableView *)t commitEditingStyle:(UITableViewCellEditingStyle)style forRowAtIndexPath:(NSIndexPath *)p{if(style==UITableViewCellEditingStyleDelete){id sheet=self.visibleSheets[p.row];Confirm(self,@"Delete cue sheet?",@"This permanently removes all cues in the sheet.",^{NSUInteger at=[[CSStore shared].sheets indexOfObjectIdenticalTo:sheet];if(at!=NSNotFound){[[CSStore shared].sheets removeObjectAtIndex:at];[[CSStore shared] save];[self refresh];}});}}

@@ -1,3 +1,8 @@
+## Version 1.6.1
+
+- Replace per-position next-action text in the main show panels with a compact bottom preview: next shared trigger, selected position action, and other positions. The preview follows the immediately upcoming global cue (no skipping), labels its act/scene and cue number, scrolls long text independently, and respects the Hide others setting. More than two operators are grouped in the third column. Final cue displays end-of-show preview.
+- Fix v1.6.0 compilation error (local variable shadowed index-path argument). Includes resume, tap navigation and app-wide themes.
+
 ## Version 1.6.0
 
 - Resume the last cue per show, including relaunch into an active show. Explicitly backing out leaves progress saved but returns to the library on next launch. Reordering preserves current cue identity; deleting the current cue advances to the following cue. Safe remote revisions preserve progress; ambiguous revisions are not auto-applied and require manual confirmation.
