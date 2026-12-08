@@ -2,6 +2,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import <dispatch/dispatch.h>
 #import <arpa/inet.h>
+#import <AVFoundation/AVFoundation.h>
 
 static NSString * const StoreKey = @"CueSheet.Library.v1";
 static UIColor *Ink(void) { return [UIColor colorWithRed:0.12 green:0.15 blue:0.19 alpha:1]; }
@@ -589,6 +590,54 @@ static NSArray *ValidatedRecords(NSDictionary *response){
     NSArray *records=response[@"shows"];if(![records isKindOfClass:[NSArray class]]||records.count>500)return nil;
     NSMutableSet *ids=[NSMutableSet set];for(id r in records){if(!ValidRecord(r)||[ids containsObject:r[@"id"]])return nil;[ids addObject:r[@"id"]];}return records;
 }
+
+static NSDictionary *DecodePairing(NSString *input){
+    NSString *code=Clean(input);if(![code hasPrefix:@"CS1-"]||code.length!=34)return nil;
+    NSString *encoded=[[code substringFromIndex:4] stringByReplacingOccurrencesOfString:@"-" withString:@"+"];encoded=[encoded stringByReplacingOccurrencesOfString:@"_" withString:@"/"];
+    NSData *data=[[NSData alloc] initWithBase64EncodedString:[encoded stringByAppendingString:@"=="] options:0];
+    if(data.length!=22)return nil;const unsigned char *b=data.bytes;
+    NSString *host=[NSString stringWithFormat:@"%u.%u.%u.%u",b[0],b[1],b[2],b[3]];NSUInteger port=((NSUInteger)b[4]<<8)|b[5];
+    if(!PrivateAddress(host)||!port)return nil;
+    NSMutableString *key=[NSMutableString string];for(NSUInteger i=6;i<22;i++)[key appendFormat:@"%02x",b[i]];
+    return @{@"address":[NSString stringWithFormat:@"%@:%lu",host,(unsigned long)port],@"key":key};
+}
+@interface CSPairScanner : UIViewController <AVCaptureMetadataOutputObjectsDelegate>
+@property(nonatomic,strong) AVCaptureSession *capture;
+@property(nonatomic,strong) AVCaptureVideoPreviewLayer *preview;
+@property(nonatomic,strong) UILabel *hint;
+@property(nonatomic,copy) void (^selected)(NSString *);
+@property(nonatomic,assign) BOOL finished;
+@end
+@implementation CSPairScanner
+- (void)viewDidLoad{
+    [super viewDidLoad];self.title=@"Scan pairing QR";self.view.backgroundColor=[UIColor blackColor];
+    self.navigationItem.leftBarButtonItem=[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemCancel target:self action:@selector(close)];
+    self.hint=[UILabel new];self.hint.text=@"Point the rear camera at the QR code on your laptop.";self.hint.textColor=[UIColor whiteColor];self.hint.backgroundColor=[UIColor colorWithWhite:0 alpha:.7];self.hint.numberOfLines=0;self.hint.textAlignment=NSTextAlignmentCenter;[self.view addSubview:self.hint];
+    AVAuthorizationStatus status=[AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeVideo];
+    if(status==AVAuthorizationStatusAuthorized)[self configure];
+    else if(status==AVAuthorizationStatusNotDetermined){__weak CSPairScanner *weakSelf=self;[AVCaptureDevice requestAccessForMediaType:AVMediaTypeVideo completionHandler:^(BOOL granted){dispatch_async(dispatch_get_main_queue(),^{CSPairScanner *s=weakSelf;if(!s||s.finished)return;if(granted)[s configure];else s.hint.text=@"Camera access denied. Cancel and enter the pairing code instead.";});}];}
+    else self.hint.text=@"Camera unavailable. Cancel and enter the pairing code instead.";
+}
+- (void)configure{
+    AVCaptureDevice *device=[AVCaptureDevice defaultDeviceWithMediaType:AVMediaTypeVideo];NSError *error=nil;AVCaptureDeviceInput *input=device?[AVCaptureDeviceInput deviceInputWithDevice:device error:&error]:nil;
+    self.capture=[AVCaptureSession new];AVCaptureMetadataOutput *output=[AVCaptureMetadataOutput new];
+    if(!input||![self.capture canAddInput:input]||![self.capture canAddOutput:output]){self.hint.text=@"Camera unavailable. Cancel and enter the pairing code instead.";return;}
+    [self.capture addInput:input];[self.capture addOutput:output];
+    if(![output.availableMetadataObjectTypes containsObject:AVMetadataObjectTypeQRCode]){self.hint.text=@"QR scanning unavailable. Enter the pairing code instead.";return;}
+    [output setMetadataObjectsDelegate:self queue:dispatch_get_main_queue()];output.metadataObjectTypes=@[AVMetadataObjectTypeQRCode];
+    self.preview=[AVCaptureVideoPreviewLayer layerWithSession:self.capture];self.preview.videoGravity=AVLayerVideoGravityResizeAspectFill;[self.view.layer insertSublayer:self.preview atIndex:0];[self.view setNeedsLayout];[self.capture startRunning];
+}
+- (void)viewDidLayoutSubviews{[super viewDidLayoutSubviews];self.preview.frame=self.view.bounds;
+    AVCaptureConnection *c=self.preview.connection;if(c.isVideoOrientationSupported){UIInterfaceOrientation o=[UIApplication sharedApplication].statusBarOrientation;switch(o){case UIInterfaceOrientationLandscapeLeft:c.videoOrientation=AVCaptureVideoOrientationLandscapeLeft;break;case UIInterfaceOrientationLandscapeRight:c.videoOrientation=AVCaptureVideoOrientationLandscapeRight;break;case UIInterfaceOrientationPortraitUpsideDown:c.videoOrientation=AVCaptureVideoOrientationPortraitUpsideDown;break;default:c.videoOrientation=AVCaptureVideoOrientationPortrait;break;}}
+    CGFloat top=self.topLayoutGuide.length;self.hint.frame=CGRectMake(16,top+16,self.view.bounds.size.width-32,74);}
+- (void)viewWillDisappear:(BOOL)animated{[super viewWillDisappear:animated];[self.capture stopRunning];}
+- (void)close{self.finished=YES;[self.capture stopRunning];[self dismissViewControllerAnimated:YES completion:nil];}
+- (void)captureOutput:(AVCaptureOutput *)output didOutputMetadataObjects:(NSArray *)objects fromConnection:(AVCaptureConnection *)connection{
+    if(self.finished)return;for(AVMetadataMachineReadableCodeObject *obj in objects){if(![obj isKindOfClass:[AVMetadataMachineReadableCodeObject class]])continue;NSString *code=obj.stringValue;if(!DecodePairing(code)){self.hint.text=@"Not a CueSheet pairing code. Try the QR shown on your laptop.";continue;}
+        self.finished=YES;[self.capture stopRunning];void (^selected)(NSString *)=self.selected;[self dismissViewControllerAnimated:YES completion:^{if(selected)selected(code);}];return;}
+}
+@end
+
 @interface CSCompanion : UITableViewController
 @property(nonatomic,strong) NSArray *remote;
 @property(nonatomic,strong) NSString *server;
@@ -601,18 +650,39 @@ static NSArray *ValidatedRecords(NSDictionary *response){
     [super viewDidLoad];self.title=@"Laptop companion";self.remote=@[];self.tableView.rowHeight=68;
     self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:@"Refresh" style:UIBarButtonItemStylePlain target:self action:@selector(fetch)];
     UIView *header=[[UIView alloc] initWithFrame:CGRectMake(0,0,self.tableView.bounds.size.width,100)];
-    self.status=[[UILabel alloc] initWithFrame:CGRectMake(16,8,header.bounds.size.width-32,84)];self.status.autoresizingMask=UIViewAutoresizingFlexibleWidth;self.status.numberOfLines=0;self.status.font=[UIFont systemFontOfSize:15];self.status.textColor=[UIColor darkGrayColor];self.status.text=@"Pair your laptop on the same trusted Wi-Fi. Tap a laptop show to download; tap an iPad show to publish. Automatic refresh only runs in the library.";[header addSubview:self.status];self.tableView.tableHeaderView=header;
+    self.status=[[UILabel alloc] initWithFrame:CGRectMake(16,8,header.bounds.size.width-32,84)];self.status.autoresizingMask=UIViewAutoresizingFlexibleWidth;self.status.numberOfLines=0;self.status.font=[UIFont systemFontOfSize:15];self.status.textColor=[UIColor darkGrayColor];self.status.text=@"Scan the laptop QR code or enter its pairing code. Tap a laptop show to download; tap an iPad show to publish. Auto-refresh runs only in the library.";[header addSubview:self.status];self.tableView.tableHeaderView=header;
     if(PairToken().length&&CompanionURL(PairAddress()))[self fetch];
 }
 - (void)viewWillAppear:(BOOL)animated{[super viewWillAppear:animated];[self.navigationController setToolbarHidden:YES animated:animated];}
+- (void)connectAddress:(NSString *)address key:(NSString *)key{
+    if(!CompanionURL(address)||key.length<16||key.length>128){self.status.text=@"Invalid pairing details.";return;}
+    NSUserDefaults *d=[NSUserDefaults standardUserDefaults];[d setObject:address forKey:@"CueSheet.Companion.address"];[d setObject:key forKey:@"CueSheet.Companion.token"];self.remote=@[];self.server=nil;[self fetch];
+}
+- (void)acceptCode:(NSString *)code{NSDictionary *p=DecodePairing(code);if(!p){Alert(self,@"Invalid pairing code",@"Copy the entire CS1- code from the laptop, or scan its QR.");return;}[self connectAddress:p[@"address"] key:p[@"key"]];}
+- (void)scanPair{
+    CSPairScanner *v=[CSPairScanner new];__weak CSCompanion *weakSelf=self;v.selected=^(NSString *code){[weakSelf acceptCode:code];};UINavigationController *nav=[[UINavigationController alloc] initWithRootViewController:v];nav.modalPresentationStyle=UIModalPresentationFullScreen;[self presentViewController:nav animated:YES completion:nil];
+}
+- (void)enterCode{
+    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"Enter pairing code" message:@"Copy or type the CS1- code from the desktop companion." preferredStyle:UIAlertControllerStyleAlert];
+    [a addTextFieldWithConfigurationHandler:^(UITextField *f){f.placeholder=@"CS1-…";f.autocorrectionType=UITextAutocorrectionTypeNo;f.autocapitalizationType=UITextAutocapitalizationTypeNone;f.spellCheckingType=UITextSpellCheckingTypeNo;}];
+    [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Connect" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){[self acceptCode:a.textFields.firstObject.text];}]];
+    [self presentViewController:a animated:YES completion:nil];
+}
 - (void)pair{
+    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"Pair laptop" message:@"Open CueSheet Companion on the same trusted Wi-Fi." preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"Scan QR code" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){[self scanPair];}]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Enter pairing code" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){[self enterCode];}]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Manual address and key" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){[self pairManual];}]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];[self presentViewController:a animated:YES completion:nil];
+}
+- (void)pairManual{
     UIAlertController *a=[UIAlertController alertControllerWithTitle:@"Pair laptop" message:@"Enter the private IPv4 address and key shown in the desktop companion. Only use a trusted local network." preferredStyle:UIAlertControllerStyleAlert];
     [a addTextFieldWithConfigurationHandler:^(UITextField *f){f.placeholder=@"192.168.1.10:8765";f.text=PairAddress();f.autocorrectionType=UITextAutocorrectionTypeNo;f.autocapitalizationType=UITextAutocapitalizationTypeNone;}];
     [a addTextFieldWithConfigurationHandler:^(UITextField *f){f.placeholder=@"Pairing key";f.text=PairToken();f.secureTextEntry=YES;f.autocorrectionType=UITextAutocorrectionTypeNo;f.autocapitalizationType=UITextAutocapitalizationTypeNone;}];
     [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
     [a addAction:[UIAlertAction actionWithTitle:@"Connect" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){
-        NSString *address=Clean(a.textFields[0].text),*key=Clean(a.textFields[1].text);if(!CompanionURL(address)||key.length<16||key.length>128){self.status.text=@"Enter a private IPv4 address and a valid pairing key.";return;}
-        NSUserDefaults *d=[NSUserDefaults standardUserDefaults];[d setObject:address forKey:@"CueSheet.Companion.address"];[d setObject:key forKey:@"CueSheet.Companion.token"];self.remote=@[];self.server=nil;[self fetch];
+        NSString *address=Clean(a.textFields[0].text),*key=Clean(a.textFields[1].text);[self connectAddress:address key:key];
     }]];[self presentViewController:a animated:YES completion:nil];
 }
 - (void)fetch{

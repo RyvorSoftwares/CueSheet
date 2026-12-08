@@ -2,6 +2,10 @@
 
 An offline theatre cue-sheet manager for jailbroken iPads (iOS 9, ARMv7, rootful).
 
+## Version 1.5.0
+
+Native Rust companion: https://github.com/RyvorSoftwares/CueSheet-Companion. Pair by scanning its QR code or typing its CS1 pairing code (private IPv4, port and random key, base64url encoded). Manual address and key remains available for the legacy Python companion. Camera scanning uses AVFoundation available on iOS 9. No changes to the saved show schema. Trusted Wi-Fi only; local HTTP remains unencrypted. Physical QR testing required.
+
 ## Version 1.4.0
 
 Optional local-network companion for Windows, macOS and Linux (Python 3.10+ and a modern desktop browser). See companion/README.md. The iPad remains fully offline-capable. Pair from Companion in the library, download a show or publish an existing iPad show. Enable auto-refresh to receive clean linked revisions while the library is visible; no network-driven changes occur during show mode or editing. Updates reset cue progress; local edits require explicit resolution and are kept as a copy when downloading. HTTP on trusted private IPv4 Wi-Fi only, pairing key required; no encryption or internet access. Schema 5 stores stable IDs and sync baselines; a pre-1.4 migration backup is retained.
