@@ -1,3 +1,7 @@
+## Version 1.7.1
+
+- Edit mode expands all existing acts/scenes into a single reorderable list, allowing native drag handles to move cues between sections. Drop onto a scene heading to insert at its start; drop onto an act heading to target its first scene. Dragging onto a cue inserts before it when moving up or after it when moving down. The cue adopts the destination act/scene, retains trigger and all position instructions, and is renumbered automatically. Empty source sections disappear; labels remain associated with their original section number. Exit Edit to return to the saved folding layout (destination unfolds). A move is one undo/redo operation, and current cue progress follows the moved cue or remains associated with the other current cue through undo/redo. No wire/schema change. Physical iPad drag testing pending.
+
 ## Version 1.7.0
 
 - Undo/Redo in each cue sheet and separately in the show library. Saved cue additions, edits (including scene splitting), deletions, reorder, settings and scene labels are undoable. Show creation/import/deletion can be undone from the library. History persists across launches, limited to 30 operations per scope and 6 MB total, oldest trimmed first. A new edit clears redo in its scope. Show navigation, appearance and fold state are not edits. Incoming companion revisions that change show content clear that show's local edit history to avoid stale undo; publication is not rolled back remotely.

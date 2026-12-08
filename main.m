@@ -188,7 +188,11 @@ static BOOL RestoreEdit(NSMutableDictionary *sheet,BOOL redo){
     if(![EditSnapshot(sheet) isEqual:expected]){ClearSheetHistory(sheet);return NO;}
     NSArray *old=sheet[@"cues"],*next=target[@"cues"];NSInteger p=MAX(0,MIN([sheet[@"position"] integerValue],(NSInteger)old.count)),resume=p;
     if(![old isEqual:next]){
-        if(p==(NSInteger)old.count&&old.count)resume=next.count;
+        if(entry[@"moveFrom"]&&entry[@"moveTo"]&&old.count==next.count&&p<(NSInteger)old.count){
+            NSInteger from=[entry[redo?@"moveFrom":@"moveTo"] integerValue],to=[entry[redo?@"moveTo":@"moveFrom"] integerValue];
+            if(p==from)resume=to;else if(from<to&&p>from&&p<=to)resume=p-1;else if(to<from&&p>=to&&p<from)resume=p+1;
+        }
+        else if(p==(NSInteger)old.count&&old.count)resume=next.count;
         else if(p<(NSInteger)old.count){
             id current=old[p];NSInteger found=-1,matches=0;for(NSInteger i=0;i<(NSInteger)next.count;i++)if([next[i] isEqual:current]){found=i;matches++;}
             resume=matches==1?found:MIN(p,(NSInteger)next.count);
@@ -582,12 +586,12 @@ static CGFloat CueTextHeight(NSAttributedString *text,CGFloat width){
     NSInteger count=self.cues.count,i=0;
     while(i<count){
         NSDictionary *first=self.cues[i];NSInteger actEnd=i+1;while(actEnd<count&&Act(self.cues[actEnd])==Act(first))actEnd++;
-        NSString *ak=[self actKey:first];BOOL folded=[self.closedActs containsObject:ak];
+        NSString *ak=[self actKey:first];BOOL folded=!self.isEditing&&[self.closedActs containsObject:ak];
         NSMutableArray *rows=[NSMutableArray arrayWithObject:@{@"kind":@"act",@"index":@(i),@"count":@(actEnd-i),@"key":ak,@"closed":@(folded)}];
         if(!folded){
             NSInteger j=i;while(j<actEnd){
                 NSDictionary *cue=self.cues[j];NSInteger sceneEnd=j+1;while(sceneEnd<actEnd&&SameSection(cue,self.cues[sceneEnd]))sceneEnd++;
-                NSString *sk=[self sceneKey:cue];BOOL closed=[self.closedScenes containsObject:sk];
+                NSString *sk=[self sceneKey:cue];BOOL closed=!self.isEditing&&[self.closedScenes containsObject:sk];
                 [rows addObject:@{@"kind":@"scene",@"index":@(j),@"count":@(sceneEnd-j),@"key":sk,@"closed":@(closed)}];
                 if(!closed)for(NSInteger k=j;k<sceneEnd;k++)[rows addObject:@{@"kind":@"cue",@"index":@(k),@"key":sk}];
                 j=sceneEnd;
@@ -595,8 +599,9 @@ static CGFloat CueTextHeight(NSAttributedString *text,CGFloat width){
         }
         [self.groups addObject:rows];i=actEnd;
     }
+    if(self.isEditing&&self.groups.count){NSMutableArray *flat=[NSMutableArray array];for(NSArray *rows in self.groups)[flat addObjectsFromArray:rows];self.groups=[NSMutableArray arrayWithObject:flat];}
 }
-- (void)refresh {self.title=self.sheet[@"name"];self.undoButton.enabled=CanHistory(SheetScope(self.sheet),NO);self.redoButton.enabled=CanHistory(SheetScope(self.sheet),YES);self.undoButton.accessibilityLabel=[@"Undo " stringByAppendingString:HistoryTitle(SheetScope(self.sheet),NO)];self.redoButton.accessibilityLabel=[@"Redo " stringByAppendingString:HistoryTitle(SheetScope(self.sheet),YES)];[self buildGroups];[self.tableView reloadData];UIBarButtonItem *show=self.toolbarItems.lastObject;show.enabled=self.cues.count>0;NSInteger p=[self.sheet[@"position"] integerValue];show.title=p>0&&p<(NSInteger)self.cues.count?[NSString stringWithFormat:@"Resume cue %ld",(long)p+1]:p>0&&p==(NSInteger)self.cues.count?@"Show complete":@"Show mode";UILabel *empty=[UILabel new];empty.text=@"No cues yet. Tap + to add Cue 1.";empty.textAlignment=NSTextAlignmentCenter;empty.textColor=Muted();empty.numberOfLines=0;self.tableView.backgroundView=self.cues.count?nil:empty;}
+- (void)refresh {self.title=self.isEditing?@"Move cues":self.sheet[@"name"];self.undoButton.enabled=CanHistory(SheetScope(self.sheet),NO);self.redoButton.enabled=CanHistory(SheetScope(self.sheet),YES);self.undoButton.accessibilityLabel=[@"Undo " stringByAppendingString:HistoryTitle(SheetScope(self.sheet),NO)];self.redoButton.accessibilityLabel=[@"Redo " stringByAppendingString:HistoryTitle(SheetScope(self.sheet),YES)];[self buildGroups];[self.tableView reloadData];UIBarButtonItem *show=self.toolbarItems.lastObject;show.enabled=self.cues.count>0;NSInteger p=[self.sheet[@"position"] integerValue];show.title=p>0&&p<(NSInteger)self.cues.count?[NSString stringWithFormat:@"Resume cue %ld",(long)p+1]:p>0&&p==(NSInteger)self.cues.count?@"Show complete":@"Show mode";UILabel *empty=[UILabel new];empty.text=@"No cues yet. Tap + to add Cue 1.";empty.textAlignment=NSTextAlignmentCenter;empty.textColor=Muted();empty.numberOfLines=0;self.tableView.backgroundView=self.cues.count?nil:empty;}
 - (void)stepHistory:(BOOL)redo{
     [self setEditing:NO animated:NO];if(!RestoreEdit(self.sheet,redo)){[self refresh];Alert(self,@"History unavailable",@"The show has changed since this edit was recorded.");return;}[self refresh];
 }
@@ -656,17 +661,20 @@ static CGFloat CueTextHeight(NSAttributedString *text,CGFloat width){
         cell.backgroundColor=act?Raised():Canvas();
         cell.textLabel.font=[UIFont boldSystemFontOfSize:act?20:17];cell.textLabel.textColor=Ink();cell.indentationLevel=act?0:1;cell.indentationWidth=20;
         NSString *label=act?@"":SceneLabel(self.sheet,cue);cell.textLabel.text=[NSString stringWithFormat:@"%@  %@ %ld%@",closed?@"▸":@"▾",act?@"Act":@"Scene",(long)(act?Act(cue):Scene(cue)),label.length?[@" · " stringByAppendingString:label]:@""];cell.textLabel.adjustsFontSizeToFitWidth=YES;cell.textLabel.minimumScaleFactor=.65;cell.accessoryType=act?UITableViewCellAccessoryNone:UITableViewCellAccessoryDetailButton;cell.editingAccessoryType=cell.accessoryType;
-        cell.detailTextLabel.text=[NSString stringWithFormat:@"%@ cues",row[@"count"]];cell.detailTextLabel.textColor=Muted();return cell;
+        cell.detailTextLabel.text=self.isEditing&&!act?@"Drop here · scene start":[NSString stringWithFormat:@"%@ cues",row[@"count"]];cell.detailTextLabel.textColor=Muted();return cell;
     }
     CSFullCueCell *c=[t dequeueReusableCellWithIdentifier:@"fullCue"];if(!c)c=[[CSFullCueCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"fullCue"];
     c.fullLabel.attributedText=CueRowText(self.cues[i],i+1,self.sheet);c.tableWidth=t.bounds.size.width;c.cueEditing=self.isEditing;[c setNeedsLayout];return c;
 }
-- (void)setEditing:(BOOL)editing animated:(BOOL)animated{[super setEditing:editing animated:animated];[self.tableView reloadData];}
+- (void)setEditing:(BOOL)editing animated:(BOOL)animated{
+    // A single expanded section permits native iOS 9 reorder handles to cross acts.
+    [super setEditing:editing animated:NO];[self refresh];
+}
 - (void)viewWillTransitionToSize:(CGSize)size withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator{
     [super viewWillTransitionToSize:size withTransitionCoordinator:coordinator];[coordinator animateAlongsideTransition:nil completion:^(id<UIViewControllerTransitionCoordinatorContext> context){[self.tableView reloadData];}];
 }
 - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)p{
-    [t deselectRowAtIndexPath:p animated:YES];NSDictionary *r=[self row:p];
+    [t deselectRowAtIndexPath:p animated:YES];if(self.isEditing)return;NSDictionary *r=[self row:p];
     if([self isCue:p]){[self editCueAt:[self global:p] defaults:nil];return;}
     NSMutableSet *set=[r[@"kind"] isEqual:@"act"]?self.closedActs:self.closedScenes;
     if([set containsObject:r[@"key"]])[set removeObject:r[@"key"]];else [set addObject:r[@"key"]];
@@ -676,14 +684,37 @@ static CGFloat CueTextHeight(NSAttributedString *text,CGFloat width){
 - (BOOL)tableView:(UITableView *)t canEditRowAtIndexPath:(NSIndexPath *)p{return [self isCue:p];}
 - (BOOL)tableView:(UITableView *)t canMoveRowAtIndexPath:(NSIndexPath *)p{return [self isCue:p];}
 - (NSIndexPath *)tableView:(UITableView *)t targetIndexPathForMoveFromRowAtIndexPath:(NSIndexPath *)source toProposedIndexPath:(NSIndexPath *)proposed {
-    if(source.section!=proposed.section)return source;NSString *key=[self row:source][@"key"];
-    if([self isCue:proposed]&&[[self row:proposed][@"key"] isEqual:key])return proposed;
-    NSArray *rows=self.groups[source.section];NSInteger first=source.row,last=source.row;while(first>0&&[rows[first-1][@"kind"] isEqual:@"cue"]&&[rows[first-1][@"key"] isEqual:key])first--;while(last+1<(NSInteger)rows.count&&[rows[last+1][@"kind"] isEqual:@"cue"]&&[rows[last+1][@"key"] isEqual:key])last++;
-    return [NSIndexPath indexPathForRow:proposed.row<source.row?first:last inSection:source.section];
+    if(!self.isEditing||source.section!=0||proposed.section!=0||proposed.row<0||proposed.row>=(NSInteger)[self.groups[0] count])return source;
+    NSDictionary *row=[self row:proposed];
+    // Scene headings are valid drop targets (insert at the start of that scene).
+    // An act heading redirects to its first scene heading rather than creating an ambiguous scene.
+    if([row[@"kind"] isEqual:@"act"]){
+        NSInteger next=proposed.row+1;
+        if(next<(NSInteger)[self.groups[0] count]&&[self.groups[0][next][@"kind"] isEqual:@"scene"])return [NSIndexPath indexPathForRow:next inSection:0];
+        return source;
+    }
+    return proposed;
 }
 - (void)tableView:(UITableView *)t moveRowAtIndexPath:(NSIndexPath *)from toIndexPath:(NSIndexPath *)to{
-    if(![self isCue:from]||![self isCue:to]||![[self row:from][@"key"] isEqual:[self row:to][@"key"]]){[self refresh];return;}
-    NSDictionary *before=EditSnapshot(self.sheet);NSInteger a=[self global:from],b=[self global:to],old=[self.sheet[@"position"] integerValue];id current=old>=0&&old<(NSInteger)self.cues.count?self.cues[old]:nil;id cue=self.cues[a];[self.cues removeObjectAtIndex:a];[self.cues insertObject:cue atIndex:b];self.sheet[@"position"]=@(current?[self.cues indexOfObjectIdenticalTo:current]:self.cues.count);RecordEdit(self.sheet,before,@"Reorder cue");[[CSStore shared] save];[self buildGroups];dispatch_async(dispatch_get_main_queue(),^{[self refresh];});
+    if([from isEqual:to])return;
+    if(!self.isEditing||from.section!=0||to.section!=0||from.row<0||to.row<0||from.row>=(NSInteger)[self.groups[0] count]||to.row>=(NSInteger)[self.groups[0] count]||![self isCue:from]){dispatch_async(dispatch_get_main_queue(),^{[self refresh];});return;}
+    NSDictionary *destination=[self row:to];BOOL header=![destination[@"kind"] isEqual:@"cue"];
+    NSInteger a=[self global:from],b=[destination[@"index"] integerValue],old=[self.sheet[@"position"] integerValue];
+    NSMutableDictionary *cue=self.cues[a];NSDictionary *target=self.cues[b];NSInteger act=Act(target),scene=Scene(target);BOOL sectionChanged=!SameSection(cue,target);
+    NSDictionary *before=EditSnapshot(self.sheet);id current=old>=0&&old<(NSInteger)self.cues.count?self.cues[old]:nil;
+    [self.cues removeObjectAtIndex:a];
+    // UIKit provides the final row index. For ordinary cue targets moving down inserts after the target;
+    // moving up inserts before it. For a header always insert before its first cue.
+    NSInteger insert=b-(header&&a<b?1:0);insert=MAX(0,MIN(insert,(NSInteger)self.cues.count));
+    cue[@"act"]=@(act);cue[@"scene"]=@(scene);[self.cues insertObject:cue atIndex:insert];
+    self.sheet[@"position"]=@(current?[self.cues indexOfObjectIdenticalTo:current]:self.cues.count);
+    NSDictionary *after=EditSnapshot(self.sheet);
+    if(before&&after&&![before isEqual:after])PushHistory(SheetScope(self.sheet),@{@"before":before,@"after":after,@"title":sectionChanged?@"Move cue to scene":@"Reorder cue",@"time":@([[NSDate date] timeIntervalSince1970]),@"moveFrom":@(a),@"moveTo":@(insert)});
+    if(sectionChanged){[self.closedActs removeObject:[self actKey:cue]];[self.closedScenes removeObject:[self sceneKey:cue]];[self saveFolds];}
+    [[CSStore shared] save];
+    // Do not change UITableView's data-source row count inside its native move callback.
+    // A source scene/act can disappear when its final cue moves; refresh after the move completes.
+    dispatch_async(dispatch_get_main_queue(),^{[self refresh];});
 }
 - (void)tableView:(UITableView *)t commitEditingStyle:(UITableViewCellEditingStyle)style forRowAtIndexPath:(NSIndexPath *)p{
     if(style==UITableViewCellEditingStyleDelete&&[self isCue:p]){NSInteger i=[self global:p];id cue=self.cues[i];Confirm(self,@"Delete cue?",@"Remaining cues will be renumbered. If you remove the current cue, the next cue becomes current.",^{NSUInteger at=[self.cues indexOfObjectIdenticalTo:cue];if(at!=NSNotFound){NSDictionary *before=EditSnapshot(self.sheet);NSInteger old=[self.sheet[@"position"] integerValue];[self.cues removeObjectAtIndex:at];self.sheet[@"position"]=@(MIN((NSInteger)self.cues.count,MAX(0,old-(at<(NSUInteger)old?1:0))));RecordEdit(self.sheet,before,@"Delete cue");[[CSStore shared] save];[self refresh];}});}
