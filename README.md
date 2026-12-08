@@ -1,3 +1,7 @@
+## Version 1.10.0
+
+Draw directly on YOUR position during show mode. Single-finger taps with movement under 22 logical points and duration up to 550 ms navigate using the original screen thirds; after crossing the radius the gesture is exclusively a drawing, even if it returns to the start. Long stationary presses and cancelled/multitouch gestures do neither. Other panels and controls retain their previous behavior. Undo Ink removes the last stroke; Clear Ink is confirmed. Scroll notes temporarily hides ink and enables scrolling; Draw over cue returns to the top. Local annotation data is saved per exact cue content, duplicate occurrence and selected position; changed cues may no longer show old annotations. No network or show-edit-history changes. Normalized panel coordinates adapt to resizing, but text may reflow. 64 strokes/cue-position, 512 points/stroke, 2 MiB raw ink per show. No automatic eviction. Physical iPad gesture testing required.
+
 ## Version 1.9.0
 
 End-of-act intermission screen between acts, with explicit Start Act button, previous cue navigation and persistent intermission state. Final cue advances to Show complete. Up Next announces end of act. Content taps are disabled on intermission to prevent accidental advancement; restart/jump and timeline edits clear the break. Scene boundaries within an act remain uninterrupted. Local state only; wireless protocol unchanged.

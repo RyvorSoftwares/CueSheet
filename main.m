@@ -4,6 +4,8 @@
 #import <arpa/inet.h>
 #import <AVFoundation/AVFoundation.h>
 #import <float.h>
+#import <CommonCrypto/CommonDigest.h>
+#import "CSInkGesture.h"
 
 static NSString * const StoreKey = @"CueSheet.Library.v1";
 static NSString * const ThemeKey=@"CueSheet.Appearance.dark";
@@ -131,6 +133,7 @@ static dispatch_once_t once;
             NSInteger pos=[item[@"position"] respondsToSelector:@selector(integerValue)]?[item[@"position"] integerValue]:0;
             sheet[@"position"]=@(MAX(0,MIN(pos,(NSInteger)[sheet[@"cues"] count])));
             if([item[@"actBreak"] isKindOfClass:[NSNumber class]])sheet[@"actBreak"]=item[@"actBreak"];
+            if([item[@"ink"] isKindOfClass:[NSDictionary class]])sheet[@"ink"]=item[@"ink"];
             [store.sheets addObject:sheet];
         }
         if(upgrade||metadataUpgrade||syncUpgrade)[store save];
@@ -393,6 +396,86 @@ static void ConfigureSheet(UIViewController *vc,NSMutableDictionary *sheet,BOOL 
 - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)p{NSInteger i=[self.starts[p.row] integerValue];void (^selected)(NSInteger)=self.selected;[self dismissViewControllerAnimated:YES completion:^{if(selected)selected(i);}];}
 @end
 
+
+// Local annotations use exact cue content plus occurrence and operator, not a mutable cue number.
+// Canonical arrays ensure that unchanged cues retain drawings after a move or a reload.
+static NSString *InkCueHash(NSDictionary *cue){
+    NSMutableArray *parts=[NSMutableArray arrayWithObjects:@(Act(cue)),@(Scene(cue)),Str(cue[@"trigger"]),nil];
+    NSDictionary *positions=cue[@"positions"];
+    for(NSString *key in [[positions allKeys] sortedArrayUsingSelector:@selector(compare:)]){
+        [parts addObject:@[key,Str(positions[key][@"action"]),Str(positions[key][@"notes"])]];
+    }
+    NSData *data=[NSJSONSerialization dataWithJSONObject:parts options:0 error:NULL];if(!data)return @"";
+    unsigned char digest[CC_SHA256_DIGEST_LENGTH];CC_SHA256(data.bytes,(CC_LONG)data.length,digest);
+    NSMutableString *hash=[NSMutableString string];for(NSUInteger i=0;i<sizeof(digest);i++)[hash appendFormat:@"%02x",digest[i]];return hash;
+}
+static NSString *InkKey(NSArray *cues,NSInteger p,NSInteger spot){
+    if(p<0||p>=(NSInteger)cues.count)return @"";
+    NSDictionary *cue=cues[p];NSUInteger occurrence=0;for(NSInteger i=0;i<p;i++)if([cues[i] isEqual:cue])occurrence++;
+    return [NSString stringWithFormat:@"%@/%lu/%ld",InkCueHash(cue),(unsigned long)occurrence,(long)spot];
+}
+typedef struct { uint16_t x,y; } CSInkPoint;
+static const NSUInteger InkStrokeLimit=64,InkPointLimit=512,InkSheetBytes=2*1024*1024;
+@interface CSInkView : UIView
+@property(nonatomic,strong) NSArray *strokes;
+@property(nonatomic,strong) NSMutableData *pending;
+@property(nonatomic,strong) UITouch *tracked;
+@property(nonatomic,assign) CGPoint startPoint;
+@property(nonatomic,assign) CSInkGesture classification;
+@property(nonatomic,assign) BOOL blocked;
+@property(nonatomic,copy) void (^tapped)(CGPoint);
+@property(nonatomic,copy) void (^finishedStroke)(NSData *);
+- (void)cancelStroke;
+@end
+@implementation CSInkView
+- (instancetype)initWithFrame:(CGRect)frame{
+    if((self=[super initWithFrame:frame])){self.backgroundColor=[UIColor clearColor];self.opaque=NO;self.clipsToBounds=YES;self.multipleTouchEnabled=YES;self.exclusiveTouch=YES;self.contentMode=UIViewContentModeRedraw;self.layer.cornerRadius=8;self.isAccessibilityElement=NO;self.strokes=@[];}return self;
+}
+- (void)setStrokes:(NSArray *)strokes{_strokes=[strokes copy]?:@[];[self setNeedsDisplay];}
+- (void)cancelStroke{self.tracked=nil;self.pending=nil;self.classification=CSInkBegin(0,0,0);[self setNeedsDisplay];}
+- (void)appendPoint:(CGPoint)p{
+    CGFloat w=MAX(1,self.bounds.size.width),h=MAX(1,self.bounds.size.height);
+    CSInkPoint v={(uint16_t)(MAX(0,MIN(1,p.x/w))*65535),(uint16_t)(MAX(0,MIN(1,p.y/h))*65535)};
+    NSUInteger n=self.pending.length/sizeof(v);
+    if(n){CSInkPoint last;[self.pending getBytes:&last range:NSMakeRange((n-1)*sizeof(v),sizeof(v))];if(last.x==v.x&&last.y==v.y)return;}
+    if(n>=InkPointLimit)[self.pending replaceBytesInRange:NSMakeRange((n-1)*sizeof(v),sizeof(v)) withBytes:&v];else [self.pending appendBytes:&v length:sizeof(v)];
+}
+- (void)updatePoint:(CGPoint)p timestamp:(NSTimeInterval)timestamp{
+    CSInkGesture state=self.classification;CSInkMove(&state,p.x,p.y);self.classification=state;
+    if(state.drawing){if(!self.pending){self.pending=[NSMutableData data];[self appendPoint:self.startPoint];}[self appendPoint:p];[self setNeedsDisplay];}
+}
+- (void)touchesBegan:(NSSet *)touches withEvent:(UIEvent *)event{
+    if(self.blocked||self.tracked||touches.count!=1){self.blocked=YES;[self cancelStroke];return;}
+    UITouch *touch=touches.anyObject;self.tracked=touch;self.startPoint=[touch locationInView:self];self.classification=CSInkBegin(self.startPoint.x,self.startPoint.y,touch.timestamp);
+}
+- (void)touchesMoved:(NSSet *)touches withEvent:(UIEvent *)event{
+    if(self.blocked||!self.tracked||![touches containsObject:self.tracked])return;[self updatePoint:[self.tracked locationInView:self] timestamp:self.tracked.timestamp];
+}
+- (void)unblockIfFinished:(UIEvent *)event{
+    for(UITouch *t in [event touchesForView:self])if(t.phase!=UITouchPhaseEnded&&t.phase!=UITouchPhaseCancelled)return;self.blocked=NO;
+}
+- (void)touchesEnded:(NSSet *)touches withEvent:(UIEvent *)event{
+    if(!self.blocked&&self.tracked&&[touches containsObject:self.tracked]){
+        UITouch *t=self.tracked;[self updatePoint:[t locationInView:self] timestamp:t.timestamp];CSInkResult result=CSInkEnd(self.classification,t.timestamp);
+        NSData *stroke=[self.pending copy];CGPoint origin=self.startPoint;[self cancelStroke];
+        if(result==CSInkDraw&&stroke.length>=2*sizeof(CSInkPoint)&&self.finishedStroke)self.finishedStroke(stroke);
+        else if(result==CSInkTap&&self.tapped)self.tapped(origin);
+    }[self unblockIfFinished:event];
+}
+- (void)touchesCancelled:(NSSet *)touches withEvent:(UIEvent *)event{self.blocked=YES;[self cancelStroke];[self unblockIfFinished:event];}
+- (void)drawStroke:(NSData *)stroke context:(CGContextRef)c{
+    if(![stroke isKindOfClass:[NSData class]]||stroke.length<2*sizeof(CSInkPoint)||stroke.length%sizeof(CSInkPoint)||stroke.length>InkPointLimit*sizeof(CSInkPoint))return;
+    const CSInkPoint *points=stroke.bytes;NSUInteger n=stroke.length/sizeof(CSInkPoint);CGFloat w=self.bounds.size.width/65535.0,h=self.bounds.size.height/65535.0;
+    CGContextBeginPath(c);CGContextMoveToPoint(c,points[0].x*w,points[0].y*h);for(NSUInteger i=1;i<n;i++)CGContextAddLineToPoint(c,points[i].x*w,points[i].y*h);CGContextStrokePath(c);
+}
+- (void)drawRect:(CGRect)rect{
+    CGContextRef c=UIGraphicsGetCurrentContext();if(!c)return;
+    UIColor *color=Dark()?[UIColor colorWithRed:1 green:.76 blue:.20 alpha:.94]:[UIColor colorWithRed:.68 green:.18 blue:.06 alpha:.94];
+    CGContextSetStrokeColorWithColor(c,color.CGColor);CGContextSetLineWidth(c,3.5);CGContextSetLineCap(c,kCGLineCapRound);CGContextSetLineJoin(c,kCGLineJoinRound);
+    for(NSData *stroke in self.strokes)[self drawStroke:stroke context:c];[self drawStroke:self.pending context:c];
+}
+@end
+
 static BOOL ActBreakAt(NSArray *cues,NSInteger p){return p>=0&&p+1<(NSInteger)cues.count&&Act(cues[p])!=Act(cues[p+1]);}
 static BOOL OnActBreak(NSDictionary *sheet){NSInteger p=[sheet[@"position"] integerValue];return [sheet[@"actBreak"] isKindOfClass:[NSNumber class]]&&[sheet[@"actBreak"] integerValue]==p&&ActBreakAt(sheet[@"cues"],p);}
 @interface CSShow : UIViewController <UIGestureRecognizerDelegate>
@@ -404,6 +487,12 @@ static BOOL OnActBreak(NSDictionary *sheet){NSInteger p=[sheet[@"position"] inte
 @property(nonatomic,strong) UIButton *positionButton;
 @property(nonatomic,strong) UIButton *otherToggle;
 @property(nonatomic,strong) UITextView *body;
+@property(nonatomic,strong) CSInkView *inkView;
+@property(nonatomic,strong) UIButton *inkMode;
+@property(nonatomic,strong) UIButton *inkUndo;
+@property(nonatomic,strong) UIButton *inkClear;
+@property(nonatomic,copy) NSString *inkKey;
+@property(nonatomic,assign) BOOL scrollNotes;
 @property(nonatomic,strong) UITextView *otherBody;
 @property(nonatomic,strong) UITextView *triggerBody;
 @property(nonatomic,strong) UILabel *upNextHeading;
@@ -424,6 +513,11 @@ static BOOL OnActBreak(NSDictionary *sheet){NSInteger p=[sheet[@"position"] inte
     self.positionButton=[self button:@"Your position" action:@selector(choosePosition) color:ActionFill()];self.positionButton.titleLabel.font=[UIFont boldSystemFontOfSize:16];self.positionButton.titleLabel.adjustsFontSizeToFitWidth=YES;self.positionButton.titleLabel.minimumScaleFactor=.55;
     self.otherToggle=[self button:@"Other spot" action:@selector(toggleOther) color:Raised()];self.otherToggle.titleLabel.font=[UIFont systemFontOfSize:15];
     self.triggerBody=[self panel];self.triggerBody.backgroundColor=Raised();self.triggerBody.textContainerInset=UIEdgeInsetsMake(10,12,10,12);self.body=[self panel];self.otherBody=[self panel];self.previous=[self button:@"Previous" action:@selector(back) color:Raised()];self.next=[self button:@"GO / Next" action:@selector(advance) color:ActionFill()];
+    self.inkMode=[self button:@"Scroll notes" action:@selector(toggleInkMode) color:Raised()];self.inkUndo=[self button:@"Undo ink" action:@selector(undoInk) color:Raised()];self.inkClear=[self button:@"Clear ink" action:@selector(clearInk) color:Raised()];
+    for(UIButton *b in @[self.inkMode,self.inkUndo,self.inkClear]){b.titleLabel.font=[UIFont systemFontOfSize:14];b.titleLabel.adjustsFontSizeToFitWidth=YES;b.titleLabel.minimumScaleFactor=.7;}
+    self.inkView=[[CSInkView alloc] initWithFrame:CGRectZero];[self.view addSubview:self.inkView];
+    __weak CSShow *weakSelf=self;self.inkView.tapped=^(CGPoint point){CSShow *v=weakSelf;if(!v||v.presentedViewController||OnActBreak(v.sheet))return;CGPoint p=[v.inkView convertPoint:point toView:v.view];if(p.x<v.view.bounds.size.width/3.0){if(v.previous.enabled)[v back];}else if(v.next.enabled)[v advance];};
+    self.inkView.finishedStroke=^(NSData *stroke){[weakSelf saveStroke:stroke];};
     self.upNextHeading=[self label:14 color:Muted()];self.upNextHeading.textAlignment=NSTextAlignmentLeft;self.upNextHeading.minimumScaleFactor=.65;
     self.upNextTrigger=[self panel];self.upNextMine=[self panel];self.upNextOthers=[self panel];
     for(UITextView *v in @[self.upNextTrigger,self.upNextMine,self.upNextOthers]){v.backgroundColor=Raised();v.textContainerInset=UIEdgeInsetsMake(7,8,7,8);v.textContainer.lineFragmentPadding=0;v.layer.cornerRadius=6;v.scrollEnabled=YES;}
@@ -438,7 +532,7 @@ static BOOL OnActBreak(NSDictionary *sheet){NSInteger p=[sheet[@"position"] inte
     [self render];
 }
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)recognizer shouldReceiveTouch:(UITouch *)touch{
-    for(UIView *v=touch.view;v&&v!=self.view;v=v.superview)if([v isKindOfClass:[UIControl class]]||[v isKindOfClass:[UINavigationBar class]]||[v isKindOfClass:[UIToolbar class]])return NO;
+    for(UIView *v=touch.view;v&&v!=self.view;v=v.superview)if(v==self.inkView||[v isKindOfClass:[UIControl class]]||[v isKindOfClass:[UINavigationBar class]]||[v isKindOfClass:[UIToolbar class]])return NO;
     return self.presentedViewController==nil;
 }
 - (void)tapCue:(UITapGestureRecognizer *)tap{
@@ -450,7 +544,7 @@ static BOOL OnActBreak(NSDictionary *sheet){NSInteger p=[sheet[@"position"] inte
 - (UIButton *)button:(NSString *)title action:(SEL)action color:(UIColor *)color {UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];[b setTitle:title forState:UIControlStateNormal];[b setTitleColor:[color isEqual:Raised()]?Ink():[UIColor whiteColor] forState:UIControlStateNormal];[b setTitleColor:Muted() forState:UIControlStateDisabled];b.titleLabel.font=[UIFont boldSystemFontOfSize:23];b.backgroundColor=color;b.layer.cornerRadius=8;[b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];[self.view addSubview:b];return b;}
 - (void)viewWillAppear:(BOOL)animated {[super viewWillAppear:animated];self.oldIdle=[UIApplication sharedApplication].idleTimerDisabled;[UIApplication sharedApplication].idleTimerDisabled=YES;ApplyChrome(self.navigationController);}
 - (void)viewDidAppear:(BOOL)animated{[super viewDidAppear:animated];NSUserDefaults *d=[NSUserDefaults standardUserDefaults];[d setObject:self.sheet[@"syncID"] forKey:ActiveShowKey];[[CSStore shared] save];}
-- (void)viewWillDisappear:(BOOL)animated {[super viewWillDisappear:animated];[UIApplication sharedApplication].idleTimerDisabled=self.oldIdle;[[CSStore shared] save];}
+- (void)viewWillDisappear:(BOOL)animated {[super viewWillDisappear:animated];[self.inkView cancelStroke];[UIApplication sharedApplication].idleTimerDisabled=self.oldIdle;[[CSStore shared] save];}
 - (void)didMoveToParentViewController:(UIViewController *)parent{[super didMoveToParentViewController:parent];if(!parent){NSUserDefaults *d=[NSUserDefaults standardUserDefaults];if([[d stringForKey:ActiveShowKey] isEqual:self.sheet[@"syncID"]]){[d removeObjectForKey:ActiveShowKey];[d synchronize];}}}
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];CGFloat w=self.view.bounds.size.width,h=self.view.bounds.size.height,top=self.topLayoutGuide.length,bottom=self.bottomLayoutGuide.length,pad=16,bh=64;
@@ -480,8 +574,42 @@ static BOOL OnActBreak(NSDictionary *sheet){NSInteger p=[sheet[@"position"] inte
     if(self.otherBody.hidden)self.body.frame=CGRectMake(pad,y,width,avail);
     else if(w>=700){CGFloat left=(width-12)*.60;self.body.frame=CGRectMake(pad,y,left,avail);self.otherBody.frame=CGRectMake(pad+left+12,y,width-left-12,avail);}
     else{CGFloat primary=(avail-10)*.60;self.body.frame=CGRectMake(pad,y,width,MAX(1,primary));self.otherBody.frame=CGRectMake(pad,y+primary+10,width,MAX(1,avail-primary-10));}
+    CGRect own=self.body.frame;CGFloat tools=MIN(32,MAX(0,own.size.height-20)),gap=4,bwInk=(own.size.width-2*gap)/3;
+    self.inkMode.frame=CGRectMake(own.origin.x,own.origin.y,bwInk,tools);
+    self.inkUndo.frame=CGRectMake(own.origin.x+bwInk+gap,own.origin.y,bwInk,tools);
+    self.inkClear.frame=CGRectMake(own.origin.x+2*(bwInk+gap),own.origin.y,bwInk,tools);
+    self.body.frame=CGRectMake(own.origin.x,own.origin.y+tools+3,own.size.width,MAX(1,own.size.height-tools-3));
+    if(!CGRectEqualToRect(self.inkView.frame,self.body.frame)){[self.inkView cancelStroke];self.inkView.frame=self.body.frame;[self.inkView setNeedsDisplay];}
     CGFloat bw=(w-3*pad)/2;self.previous.frame=CGRectMake(pad,h-bottom-bh-pad,bw,bh);self.next.frame=CGRectMake(2*pad+bw,h-bottom-bh-pad,bw,bh);
 }
+- (NSArray *)currentInk{
+    id stored=self.sheet[@"ink"][self.inkKey?:@""];if(![stored isKindOfClass:[NSArray class]])return @[];
+    NSMutableArray *valid=[NSMutableArray array];for(id stroke in stored){if(valid.count>=InkStrokeLimit)break;if([stroke isKindOfClass:[NSData class]]&&[stroke length]>=2*sizeof(CSInkPoint)&&[stroke length]%sizeof(CSInkPoint)==0&&[stroke length]<=InkPointLimit*sizeof(CSInkPoint))[valid addObject:stroke];}return valid;
+}
+- (void)refreshInk{
+    self.inkView.strokes=[self currentInk];self.inkView.hidden=self.body.hidden||self.scrollNotes||!self.inkKey.length;
+    self.inkUndo.enabled=self.inkClear.enabled=self.inkView.strokes.count>0;
+    self.body.scrollEnabled=self.scrollNotes;
+    [self.inkMode setTitle:self.scrollNotes?@"Draw over cue":@"Scroll notes" forState:UIControlStateNormal];
+}
+- (void)toggleInkMode{
+    [self.inkView cancelStroke];self.scrollNotes=!self.scrollNotes;
+    if(!self.scrollNotes)[self.body setContentOffset:CGPointZero animated:NO];[self refreshInk];
+}
+- (BOOL)storeInk:(NSArray *)strokes{
+    if(!self.inkKey.length)return NO;
+    NSMutableDictionary *all=[self.sheet[@"ink"] mutableCopy]?:[NSMutableDictionary dictionary];
+    if(strokes.count)all[self.inkKey]=[strokes copy];else [all removeObjectForKey:self.inkKey];
+    NSUInteger bytes=0;for(id key in all){id value=all[key];if(![value isKindOfClass:[NSArray class]])continue;for(id stroke in value)if([stroke isKindOfClass:[NSData class]]){bytes+=[stroke length];if(bytes>InkSheetBytes)return NO;}}
+    self.sheet[@"ink"]=all;[[CSStore shared] save];[self refreshInk];return YES;
+}
+- (void)saveStroke:(NSData *)stroke{
+    if(self.inkView.hidden||!self.inkKey.length)return;
+    NSMutableArray *strokes=[[self currentInk] mutableCopy];if(strokes.count>=InkStrokeLimit){Alert(self,@"Drawing limit reached",@"Undo or clear ink on this cue before adding more.");return;}
+    [strokes addObject:stroke];if(![self storeInk:strokes])Alert(self,@"Annotation storage full",@"Clear ink on some cues before drawing more. Existing annotations are safe.");
+}
+- (void)undoInk{NSMutableArray *strokes=[[self currentInk] mutableCopy];if(strokes.count){[strokes removeLastObject];[self storeInk:strokes];}}
+- (void)clearInk{if([self currentInk].count)Confirm(self,@"Clear drawing?",@"Remove the ink on this cue and position only?",^{[self storeInk:@[]];});}
 - (NSAttributedString *)panelText:(NSArray *)cues position:(NSInteger)p spot:(NSInteger)spot primary:(BOOL)primary {
     NSMutableAttributedString *text=[NSMutableAttributedString new];UIColor *white=Ink(),*muted=Muted(),*teal=Accent();
     void (^line)(NSString *,CGFloat,UIColor *,BOOL)=^(NSString *s,CGFloat size,UIColor *color,BOOL bold){[text appendAttributedString:[[NSAttributedString alloc] initWithString:s attributes:@{NSFontAttributeName:bold?[UIFont boldSystemFontOfSize:size]:[UIFont systemFontOfSize:size],NSForegroundColorAttributeName:color}]];};
@@ -523,6 +651,9 @@ static BOOL OnActBreak(NSDictionary *sheet){NSInteger p=[sheet[@"position"] inte
     if(!intermission)[self.sheet removeObjectForKey:@"actBreak"];
     self.breakTitle.hidden=!notice;self.breakMessage.hidden=!notice;
     self.sectionLabel.hidden=notice;self.counter.hidden=notice;self.positionButton.hidden=notice;self.body.hidden=notice;
+    [self.inkView cancelStroke];self.inkMode.hidden=notice||p>=n;self.inkUndo.hidden=notice||p>=n;self.inkClear.hidden=notice||p>=n;
+    if(notice||p>=n){self.inkView.hidden=YES;self.inkKey=@"";}
+    else{NSString *key=InkKey(cues,p,spot);if(![self.inkKey isEqual:key])self.scrollNotes=NO;self.inkKey=key;}
     if(notice){
         for(UIView *v in @[self.otherToggle,self.triggerBody,self.otherBody,self.upNextHeading,self.upNextTrigger,self.upNextMine,self.upNextOthers])v.hidden=YES;
         self.breakTitle.text=intermission?[NSString stringWithFormat:@"END OF ACT %ld",(long)Act(cues[p])]:@"SHOW COMPLETE";
@@ -546,7 +677,7 @@ static BOOL OnActBreak(NSDictionary *sheet){NSInteger p=[sheet[@"position"] inte
     [self renderUpcoming:cues position:p spot:spot];
     [self.otherToggle setTitle:self.otherBody.hidden?@"Show others":@"Hide others" forState:UIControlStateNormal];
     [self.positionButton setTitle:[@"I'm " stringByAppendingString:PositionName(self.sheet,spot)] forState:UIControlStateNormal];
-    [self.body setContentOffset:CGPointZero animated:NO];[self.otherBody setContentOffset:CGPointZero animated:NO];self.previous.enabled=p>0;self.next.enabled=p<n;self.previous.alpha=p>0?1:.5;self.next.alpha=p<n?1:.5;[self.view setNeedsLayout];[[CSStore shared] save];
+    [self.body setContentOffset:CGPointZero animated:NO];[self.otherBody setContentOffset:CGPointZero animated:NO];[self refreshInk];self.previous.enabled=p>0;self.next.enabled=p<n;self.previous.alpha=p>0?1:.5;self.next.alpha=p<n?1:.5;[self.view setNeedsLayout];[[CSStore shared] save];
 }
 - (void)choosePosition{
     UIAlertController *a=[UIAlertController alertControllerWithTitle:@"Your position" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
