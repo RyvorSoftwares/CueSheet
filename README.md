@@ -2,6 +2,13 @@
 
 An offline theatre cue-sheet manager for jailbroken iPads (iOS 9, ARMv7, rootful).
 
+## Version 1.2.0
+
+- Each sheet configures a free-text position type and quantity (1–24). Edit via Sheet settings or on creation. All editor, list and show labels are generated from the configured type and count. Reducing quantity hides excess positions without discarding their actions or notes; increasing restores them.
+- New cues prefill editable actions from the last nonblank recorded action for each position at the insertion section, including across act/scene boundaries. Trigger and notes start blank. Changing act/scene recalculates untouched suggestions; manual edits are preserved. Blank means no new action; explicit text such as Off records a real state.
+- Select your own position in show mode and hide/show the scrollable panel containing all other positions.
+- Schema 3 migrates old Spot 1/2 entries into numbered position records, with an internal pre-1.2 backup, same package identifier, same preferences key. No uninstall needed. Physical device migration tests pending.
+
 ## Version 1.1.1
 
 - Cue-list rows are explicitly measured to fit full multiline actions, notes and shared trigger text on legacy UIKit. Heights recalculate on rotation and when editing.
