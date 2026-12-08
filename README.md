@@ -1,3 +1,8 @@
+## Version 1.7.0
+
+- Undo/Redo in each cue sheet and separately in the show library. Saved cue additions, edits (including scene splitting), deletions, reorder, settings and scene labels are undoable. Show creation/import/deletion can be undone from the library. History persists across launches, limited to 30 operations per scope and 6 MB total, oldest trimmed first. A new edit clears redo in its scope. Show navigation, appearance and fold state are not edits. Incoming companion revisions that change show content clear that show's local edit history to avoid stale undo; publication is not rolled back remotely.
+- Tap the information button on a scene header to name it or remove its label. Scene numbers remain; names appear in cue list, scene jump, current show heading and next cue preview. Scene names are saved locally by act/scene number, not transmitted to the current companion protocol. Moving a cue does not move its scene label.
+
 ## Version 1.6.1
 
 - Replace per-position next-action text in the main show panels with a compact bottom preview: next shared trigger, selected position action, and other positions. The preview follows the immediately upcoming global cue (no skipping), labels its act/scene and cue number, scrolls long text independently, and respects the Hide others setting. More than two operators are grouped in the third column. Final cue displays end-of-show preview.
