@@ -31,6 +31,10 @@ jobs:
         run: |
           cc -std=c99 -Wall -Wextra -Werror tests/test_swipe.c -o "$RUNNER_TEMP/test_swipe"
           "$RUNNER_TEMP/test_swipe"
+      - name: Test scene identifiers and natural ordering
+        run: |
+          cc -std=c99 -Wall -Wextra -Werror tests/test_scene.c -o "$RUNNER_TEMP/test_scene"
+          "$RUNNER_TEMP/test_scene"
       - name: Install legacy iOS toolchain
         shell: bash
         run: |

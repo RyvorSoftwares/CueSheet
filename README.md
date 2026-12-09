@@ -1,3 +1,7 @@
+## Version 1.12.0
+
+Plan acts/scenes in Sheet settings → Manage acts & scenes, or tap + on an empty show. Scenes exist before cues and remain when their final cue is deleted. Scene identifiers support uppercase ASCII letters and digits (1–16 characters; numeric-only 1–999), naturally sorted within numeric acts. Existing numeric scenes, labels, annotations and cue progress are retained; schema 6 backs up the pre-upgrade library. Add/edit cues via searchable scene picker. Empty scenes can be renamed, renumbered or removed; occupied scenes can be renamed, and cues can move through the editor. Normal list shows empty scenes; drag mode shows nonempty scenes only. Scene edits are undoable. New optional scenePlan field and alphanumeric scene strings require a compatible desktop companion for full sync; older numeric clients cannot accept alphanumeric cues. Physical UI testing pending.
+
 ## Version 1.11.1
 
 Avoid iOS 9 native swipe editing transitions on cue rows. Custom clipped foreground reveals a red Delete button on horizontal drag; vertical scrolling and taps remain separate. No full-swipe automatic deletion. Confirm before removing by cue identity, retain undo and current progress. Edit mode uses explicit reorder-only controls; exit Edit to swipe-delete. Defensive row bounds checks, reset swipes on cell reuse. Retains 1.11 saving and navigation improvements. Physical swipe regression testing still required.
