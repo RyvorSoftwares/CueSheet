@@ -1295,13 +1295,14 @@ static UIViewController *SyncScreen(void){
     UIViewController *root=[UIApplication sharedApplication].keyWindow.rootViewController;
     if(![root isKindOfClass:[UINavigationController class]]||root.presentedViewController)return nil;
     UIViewController *v=((UINavigationController *)root).topViewController;if(v.presentedViewController||v.isBeingDismissed||v.isMovingFromParentViewController)return nil;
-    if([v isKindOfClass:[CSCues class]]){CSCues *c=(CSCues *)v;if(c.reordering||c.openSwipe)return nil;return v;}
+    if([v isKindOfClass:[CSCues class]]){CSCues *c=(CSCues *)v;if(c.reordering||(c.openSwipe&&c.openSwipe.reveal>0))return nil;return v;}
+    if([v isKindOfClass:[CSSceneManager class]])return v;
     if([v isKindOfClass:NSClassFromString(@"CSLibrary")]||[v isKindOfClass:NSClassFromString(@"CSCompanion")]){if([v isKindOfClass:[UITableViewController class]]&&((UITableViewController *)v).isEditing)return nil;return v;}
     return nil;
 }
 static void SyncChanged(BOOL content){
     [[NSNotificationCenter defaultCenter] postNotificationName:SyncNotice object:nil];
-    UIViewController *v=SyncScreen();if(content&&[v respondsToSelector:@selector(refresh)])[(id)v refresh];
+    UIViewController *v=SyncScreen();if(content&&[v respondsToSelector:@selector(refresh)])[(id)v refresh];else if(content&&[v isKindOfClass:[CSSceneManager class]])[(CSSceneManager *)v reloadScenes];
 }
 static NSDictionary *SyncRemote(NSString *identifier){for(NSDictionary *r in SyncRecords)if([r[@"id"] isEqual:identifier])return r;return nil;}
 static NSArray *SyncIDs(void){
@@ -1388,8 +1389,10 @@ static void SyncOne(NSString *identifier,BOOL manual){
     SyncSend(identifier,remote,sent,base,nil);
 }
 static NSUInteger SyncCursor;
+static NSString *SyncManualID;
 static void SyncRefresh(NSString *manualID,BOOL automatic){
-    if(SyncBusy||!SyncScreen()||!PairToken().length)return;
+    if(manualID)SyncManualID=[manualID copy];if(SyncBusy||!SyncScreen()||!PairToken().length)return;
+    NSString *requested=[SyncManualID copy];
     SyncBusy=YES;NSString *address=PairAddress(),*token=PairToken();if(!automatic){SyncMessage=@"Connecting…";SyncChanged(NO);}
     CompanionRequest(@"GET",nil,^(NSDictionary *response,NSString *error){
         if(![address isEqual:PairAddress()]||![token isEqual:PairToken()]){SyncComplete(@"Connection changed",NO);return;}
@@ -1398,7 +1401,7 @@ static void SyncRefresh(NSString *manualID,BOOL automatic){
         if([response[@"syncProtocol"] integerValue]!=2){SyncComplete(@"Update the native companion to v1.16 or later for two-way sync.",NO);return;}
         SyncServer=response[@"serverId"];SyncRecords=records;
         if(!SyncScreen()){SyncComplete(@"Sync paused while editing or performing",NO);return;}
-        if(manualID){SyncOne(manualID,YES);return;}
+        if(requested){if([SyncManualID isEqual:requested])SyncManualID=nil;SyncOne(requested,YES);return;}
         if(automatic){NSArray *ids=SyncIDs();for(NSUInteger i=0;i<ids.count;i++){NSUInteger at=(SyncCursor+i)%ids.count;NSString *identifier=ids[at];if(SyncEligible(identifier,NO)){SyncCursor=at+1;SyncOne(identifier,NO);return;}}}
         SyncComplete(@"Connected · select a show to sync or enable live sync",NO);
     });
@@ -1424,7 +1427,7 @@ static void SyncRefresh(NSString *manualID,BOOL automatic){
 - (void)dealloc{[[NSNotificationCenter defaultCenter] removeObserver:self];}
 - (void)connectAddress:(NSString *)address key:(NSString *)key{
     if(!CompanionURL(address)||key.length<16||key.length>128){self.status.text=@"Invalid pairing details.";return;}
-    NSUserDefaults *d=[NSUserDefaults standardUserDefaults];[d setObject:address forKey:@"CueSheet.Companion.address"];[d setObject:key forKey:@"CueSheet.Companion.token"];SyncRecords=@[];SyncServer=nil;[SyncBlocked removeAllObjects];[self fetch];
+    NSUserDefaults *d=[NSUserDefaults standardUserDefaults];[d setObject:address forKey:@"CueSheet.Companion.address"];[d setObject:key forKey:@"CueSheet.Companion.token"];SyncRecords=@[];SyncServer=nil;SyncManualID=nil;[SyncBlocked removeAllObjects];[self fetch];
 }
 - (void)acceptCode:(NSString *)code{NSDictionary *p=DecodePairing(code);if(!p){Alert(self,@"Invalid pairing code",@"Copy the entire CS1- code from the laptop, or scan its QR.");return;}[self connectAddress:p[@"address"] key:p[@"key"]];}
 - (void)scanPair{
