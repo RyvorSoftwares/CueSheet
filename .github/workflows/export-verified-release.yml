@@ -1,0 +1,22 @@
+name: Export verified public CueSheet release
+on:
+  push:
+    branches: [publish-recovery-1.11.0-r22]
+permissions:
+  contents: read
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Retrieve published release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euxo pipefail
+          mkdir -p packages companion-dist
+          gh release download 'v1.11.0+r22' --repo RyvorSoftwares/CueSheet --dir packages --pattern '*.deb'
+          gh release download 'v1.11.0+r22' --repo RyvorSoftwares/CueSheet --dir companion-dist --pattern 'CueSheet-Companion.zip'
+          test "$(dpkg-deb -f packages/*.deb Version)" = '1.11.0+r22'
+          python3 scripts/verify_package.py
+          python3 scripts/export_public_package.py
