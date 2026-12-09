@@ -9,6 +9,7 @@
 #import "CSCueNavigation.h"
 #import "CSSwipe.h"
 #import "CSScene.h"
+#import "CSLayout.h"
 
 static NSString * const StoreKey = @"CueSheet.Library.v1";
 // The UI owns mutable data. Only isolated snapshots are passed to the writer queue.
@@ -36,34 +37,40 @@ static void LoadProgress(NSMutableDictionary *sheet){
 static NSString * const ThemeKey=@"CueSheet.Appearance.dark";
 static NSString * const ActiveShowKey=@"CueSheet.ActiveShow";
 static BOOL Dark(void){NSUserDefaults *d=[NSUserDefaults standardUserDefaults];return [d objectForKey:ThemeKey]?[d boolForKey:ThemeKey]:YES;}
-static UIColor *Ink(void){return Dark()?[UIColor colorWithWhite:.94 alpha:1]:[UIColor colorWithRed:.12 green:.15 blue:.19 alpha:1];}
-static UIColor *Muted(void){return Dark()?[UIColor colorWithWhite:.71 alpha:1]:[UIColor colorWithWhite:.35 alpha:1];}
-static UIColor *Accent(void){return Dark()?[UIColor colorWithRed:.49 green:.85 blue:.80 alpha:1]:[UIColor colorWithRed:.14 green:.48 blue:.53 alpha:1];}
-static UIColor *ActionFill(void){return [UIColor colorWithRed:.14 green:.43 blue:.48 alpha:1];}
-static UIColor *Canvas(void){return Dark()?[UIColor colorWithWhite:.075 alpha:1]:[UIColor colorWithWhite:.95 alpha:1];}
-static UIColor *Surface(void){return Dark()?[UIColor colorWithWhite:.125 alpha:1]:[UIColor whiteColor];}
-static UIColor *Raised(void){return Dark()?[UIColor colorWithWhite:.19 alpha:1]:[UIColor colorWithWhite:.89 alpha:1];}
-static UIColor *Border(void){return Dark()?[UIColor colorWithWhite:.28 alpha:1]:[UIColor colorWithWhite:.78 alpha:1];}
+static UIColor *RGB(unsigned int hex){return [UIColor colorWithRed:((hex>>16)&255)/255.0 green:((hex>>8)&255)/255.0 blue:(hex&255)/255.0 alpha:1];}
+// Neutral surfaces, one teal accent, reserved red for destructive actions.
+static UIColor *Ink(void){return RGB(Dark()?0xF0F2F3:0x20262B);}
+static UIColor *Muted(void){return RGB(Dark()?0xB2B8BD:0x58636D);}
+static UIColor *Accent(void){return RGB(Dark()?0x7CD8CC:0x17686D);}
+static UIColor *ActionFill(void){return RGB(0x21676D);}
+static UIColor *DestructiveFill(void){return RGB(0xBC3041);}
+static UIColor *Canvas(void){return RGB(Dark()?0x141719:0xF2F4F5);}
+static UIColor *Surface(void){return RGB(Dark()?0x202427:0xFFFFFF);}
+static UIColor *Raised(void){return RGB(Dark()?0x2C3236:0xE5EAEC);}
+static UIColor *Border(void){return RGB(Dark()?0x3C444A:0xC8D0D5);}
+static void ThemeSurface(UIView *v,UIColor *color){v.backgroundColor=color;v.layer.cornerRadius=CSRadius;v.layer.borderWidth=1;v.layer.borderColor=Border().CGColor;}
+static void ThemeButton(UIButton *b,BOOL primary){ThemeSurface(b,primary?ActionFill():Raised());b.layer.borderColor=(primary?ActionFill():Border()).CGColor;[b setTitleColor:primary?[UIColor whiteColor]:Ink() forState:UIControlStateNormal];[b setTitleColor:primary?RGB(0xD0E3E4):Muted() forState:UIControlStateDisabled];b.titleLabel.font=[UIFont boldSystemFontOfSize:17];b.titleLabel.adjustsFontSizeToFitWidth=YES;b.titleLabel.minimumScaleFactor=.65;b.contentEdgeInsets=UIEdgeInsetsMake(0,8,0,8);}
+static void ThemeSearch(UISearchBar *b){b.barStyle=Dark()?UIBarStyleBlack:UIBarStyleDefault;b.barTintColor=Canvas();b.tintColor=Accent();b.keyboardAppearance=Dark()?UIKeyboardAppearanceDark:UIKeyboardAppearanceDefault;}
 static void ApplyChrome(UINavigationController *nav){
     nav.navigationBar.barStyle=Dark()?UIBarStyleBlack:UIBarStyleDefault;nav.navigationBar.barTintColor=Surface();nav.navigationBar.tintColor=Accent();
     nav.navigationBar.titleTextAttributes=@{NSForegroundColorAttributeName:Ink()};nav.toolbar.barStyle=Dark()?UIBarStyleBlack:UIBarStyleDefault;nav.toolbar.barTintColor=Surface();nav.toolbar.tintColor=Accent();nav.view.backgroundColor=Canvas();
 }
 static void ThemeField(UITextField *f){
     f.keyboardAppearance=Dark()?UIKeyboardAppearanceDark:UIKeyboardAppearanceDefault;f.textColor=Ink();f.tintColor=Accent();
-    if(Dark()){f.borderStyle=UITextBorderStyleNone;f.backgroundColor=Surface();f.layer.cornerRadius=6;f.layer.borderWidth=1;f.layer.borderColor=Border().CGColor;f.leftView=[[UIView alloc] initWithFrame:CGRectMake(0,0,10,1)];f.leftViewMode=UITextFieldViewModeAlways;}
+    f.borderStyle=UITextBorderStyleNone;ThemeSurface(f,Surface());f.leftView=[[UIView alloc] initWithFrame:CGRectMake(0,0,CSGap,1)];f.leftViewMode=UITextFieldViewModeAlways;f.rightView=[[UIView alloc] initWithFrame:CGRectMake(0,0,CSGap,1)];f.rightViewMode=UITextFieldViewModeAlways;
     if(f.placeholder.length)f.attributedPlaceholder=[[NSAttributedString alloc] initWithString:f.placeholder attributes:@{NSForegroundColorAttributeName:Muted()}];
 }
-static void ThemeNotes(UITextView *v){v.backgroundColor=Surface();v.textColor=Ink();v.tintColor=Accent();v.keyboardAppearance=Dark()?UIKeyboardAppearanceDark:UIKeyboardAppearanceDefault;v.layer.borderWidth=1;v.layer.borderColor=Border().CGColor;}
+static void ThemeNotes(UITextView *v){ThemeSurface(v,Surface());v.textColor=Ink();v.tintColor=Accent();v.keyboardAppearance=Dark()?UIKeyboardAppearanceDark:UIKeyboardAppearanceDefault;v.textContainerInset=UIEdgeInsetsMake(CSGap,CSGap,CSGap,CSGap);v.textContainer.lineFragmentPadding=0;}
 static void ThemeCell(UITableViewCell *c){
     if([c.reuseIdentifier isEqual:@"fullCue"]){c.backgroundColor=Surface();c.contentView.backgroundColor=Surface();}
     else if(![c.reuseIdentifier isEqual:@"fold"])c.backgroundColor=Surface();
-    c.textLabel.textColor=Ink();c.detailTextLabel.textColor=Muted();c.tintColor=Accent();
+    c.textLabel.textColor=Ink();c.detailTextLabel.textColor=Muted();c.tintColor=Accent();c.layoutMargins=UIEdgeInsetsMake(0,CSPad,0,CSPad);c.separatorInset=UIEdgeInsetsMake(0,CSPad,0,CSPad);if(![c.reuseIdentifier isEqual:@"fold"]&&![c.reuseIdentifier isEqual:@"fullCue"]){c.textLabel.font=[UIFont boldSystemFontOfSize:18];c.detailTextLabel.font=[UIFont systemFontOfSize:14];}
     UIView *selected=[UIView new];selected.backgroundColor=Raised();c.selectedBackgroundView=selected;
 }
 @interface CSThemedTable : UITableViewController
 @end
 @implementation CSThemedTable
-- (void)applyTheme{self.tableView.backgroundColor=Canvas();self.tableView.separatorColor=Border();self.tableView.indicatorStyle=Dark()?UIScrollViewIndicatorStyleWhite:UIScrollViewIndicatorStyleBlack;self.tableView.tintColor=Accent();ApplyChrome(self.navigationController);}
+- (void)applyTheme{self.tableView.backgroundColor=Canvas();self.tableView.separatorColor=Border();self.tableView.separatorInset=UIEdgeInsetsMake(0,CSPad,0,CSPad);self.tableView.layoutMargins=UIEdgeInsetsMake(0,CSPad,0,CSPad);self.tableView.indicatorStyle=Dark()?UIScrollViewIndicatorStyleWhite:UIScrollViewIndicatorStyleBlack;self.tableView.tintColor=Accent();ApplyChrome(self.navigationController);}
 - (void)viewDidLoad{[super viewDidLoad];[self applyTheme];}
 - (void)viewWillAppear:(BOOL)animated{[super viewWillAppear:animated];[self applyTheme];}
 - (void)tableView:(UITableView *)t willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)p{ThemeCell(cell);}
@@ -306,7 +313,7 @@ static NSString *ShowMetadata(NSDictionary *sheet){
 @end
 @implementation CSScenePicker
 - (void)viewDidLoad{
-    [super viewDidLoad];self.title=@"Choose scene";self.tableView.rowHeight=60;self.search=[UISearchBar new];self.search.placeholder=@"Search acts, scenes or names";self.search.delegate=self;self.search.barStyle=Dark()?UIBarStyleBlack:UIBarStyleDefault;self.search.frame=CGRectMake(0,0,self.view.bounds.size.width,44);self.tableView.tableHeaderView=self.search;[self filter:@""];
+    [super viewDidLoad];self.title=@"Choose scene";self.tableView.rowHeight=CSRowHeight;self.search=[UISearchBar new];self.search.placeholder=@"Search acts, scenes or names";self.search.delegate=self;ThemeSearch(self.search);self.search.frame=CGRectMake(0,0,self.view.bounds.size.width,CSFieldHeight);self.tableView.tableHeaderView=self.search;[self filter:@""];
 }
 - (void)filter:(NSString *)text{NSMutableArray *rows=[NSMutableArray array];for(NSDictionary *section in ScenePlan(self.sheet))if(!text.length||[NamedSection(self.sheet,section) rangeOfString:text options:NSCaseInsensitiveSearch].location!=NSNotFound)[rows addObject:section];self.rows=rows;[self.tableView reloadData];}
 - (void)searchBar:(UISearchBar *)bar textDidChange:(NSString *)text{[self filter:text];}
@@ -325,7 +332,7 @@ static NSString *ShowMetadata(NSDictionary *sheet){
 @end
 @implementation CSSceneManager
 - (void)viewDidLoad{
-    [super viewDidLoad];self.title=@"Acts & scenes";self.tableView.rowHeight=70;
+    [super viewDidLoad];self.title=@"Acts & scenes";self.tableView.rowHeight=CSRowHeight;
     self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:@"Add scene" style:UIBarButtonItemStylePlain target:self action:@selector(addScene)];
 }
 - (void)viewWillAppear:(BOOL)animated{[super viewWillAppear:animated];[self reloadScenes];}
@@ -374,8 +381,8 @@ static NSString *ShowMetadata(NSDictionary *sheet){
 @end
 @implementation CSSetup
 - (void)add:(NSString *)title value:(NSString *)value placeholder:(NSString *)placeholder numeric:(BOOL)numeric {
-    UILabel *l=[UILabel new];l.text=title;l.font=[UIFont boldSystemFontOfSize:14];l.textColor=Ink();[self.scroll addSubview:l];[self.labels addObject:l];
-    UITextField *f=[UITextField new];f.borderStyle=UITextBorderStyleRoundedRect;f.font=[UIFont systemFontOfSize:20];f.placeholder=placeholder;f.text=value;f.delegate=self;f.keyboardType=numeric?UIKeyboardTypeNumberPad:UIKeyboardTypeDefault;f.returnKeyType=UIReturnKeyDone;ThemeField(f);
+    UILabel *l=[UILabel new];l.text=title;l.font=[UIFont boldSystemFontOfSize:14];l.textColor=Muted();[self.scroll addSubview:l];[self.labels addObject:l];
+    UITextField *f=[UITextField new];f.borderStyle=UITextBorderStyleRoundedRect;f.font=[UIFont systemFontOfSize:19];f.placeholder=placeholder;f.text=value;f.delegate=self;f.keyboardType=numeric?UIKeyboardTypeNumberPad:UIKeyboardTypeDefault;f.returnKeyType=UIReturnKeyDone;ThemeField(f);
     [f addTarget:self action:@selector(changed) forControlEvents:UIControlEventEditingChanged];[f addTarget:self action:@selector(focus:) forControlEvents:UIControlEventEditingDidBegin];[self.scroll addSubview:f];[self.fields addObject:f];
 }
 - (void)viewDidLoad{
@@ -389,7 +396,7 @@ static NSString *ShowMetadata(NSDictionary *sheet){
     [self add:@"POSITION TYPE" value:self.creating?@"":PositionType(self.sheet) placeholder:@"e.g. Follow Spot" numeric:NO];
     [self add:@"QUANTITY" value:self.creating?@"":[NSString stringWithFormat:@"%ld",(long)PositionCount(self.sheet)] placeholder:@"Enter quantity (1–24)" numeric:YES];
     self.hint=[UILabel new];self.hint.font=[UIFont systemFontOfSize:15];self.hint.textColor=Muted();self.hint.numberOfLines=0;self.hint.text=self.creating?@"Creation date is recorded automatically when you create the show.": [@"Created: " stringByAppendingString:CreatedLabel(self.sheet)];[self.scroll addSubview:self.hint];
-    self.preview=[UILabel new];self.preview.numberOfLines=0;self.preview.font=[UIFont systemFontOfSize:18];self.preview.textColor=Accent();[self.scroll addSubview:self.preview];if(!self.creating){self.scenesButton=[UIButton buttonWithType:UIButtonTypeSystem];[self.scenesButton setTitle:@"Manage acts & scenes  ›" forState:UIControlStateNormal];self.scenesButton.titleLabel.font=[UIFont boldSystemFontOfSize:20];self.scenesButton.backgroundColor=Surface();self.scenesButton.layer.cornerRadius=8;[self.scenesButton addTarget:self action:@selector(manageScenes) forControlEvents:UIControlEventTouchUpInside];[self.scroll addSubview:self.scenesButton];}[self changed];
+    self.preview=[UILabel new];self.preview.numberOfLines=0;self.preview.font=[UIFont systemFontOfSize:18];self.preview.textColor=Accent();[self.scroll addSubview:self.preview];if(!self.creating){self.scenesButton=[UIButton buttonWithType:UIButtonTypeSystem];[self.scenesButton setTitle:@"Manage acts & scenes  ›" forState:UIControlStateNormal];ThemeButton(self.scenesButton,NO);[self.scenesButton addTarget:self action:@selector(manageScenes) forControlEvents:UIControlEventTouchUpInside];[self.scroll addSubview:self.scenesButton];}[self changed];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(keyboard:) name:UIKeyboardWillChangeFrameNotification object:nil];
 }
 - (void)manageScenes{[self.view endEditing:YES];CSSceneManager *v=[[CSSceneManager alloc] initWithStyle:UITableViewStylePlain];v.sheet=self.sheet;[self.navigationController pushViewController:v animated:YES];}
@@ -403,11 +410,12 @@ static NSString *ShowMetadata(NSDictionary *sheet){
     [self.view setNeedsLayout];
 }
 - (void)viewDidLayoutSubviews{
-    [super viewDidLayoutSubviews];CGFloat w=MAX(100,MIN(720,self.scroll.bounds.size.width-40)),x=(self.scroll.bounds.size.width-w)/2,y=18;
-    self.heading.frame=CGRectMake(x,y,w,44);y+=58;
-    for(NSUInteger i=0;i<self.fields.count;i++){UILabel *l=self.labels[i];UITextField *f=self.fields[i];l.frame=CGRectMake(x,y,w,24);y+=28;f.frame=CGRectMake(x,y,w,48);y+=66;}
-    CGFloat h=ceil([self.hint sizeThatFits:CGSizeMake(w,CGFLOAT_MAX)].height);self.hint.frame=CGRectMake(x,y,w,h);y+=h+22;
-    h=ceil([self.preview sizeThatFits:CGSizeMake(w,CGFLOAT_MAX)].height);self.preview.frame=CGRectMake(x,y,w,h);y+=h+24;if(self.scenesButton){self.scenesButton.frame=CGRectMake(x,y,w,52);y+=70;}self.scroll.contentSize=CGSizeMake(self.scroll.bounds.size.width,y);
+    [super viewDidLayoutSubviews];CGFloat w=CSFormContentWidth(self.scroll.bounds.size.width),x=(self.scroll.bounds.size.width-w)/2,y=CSPad;
+    self.heading.frame=CGRectMake(x,y,w,40);y+=40+CSGap;
+    for(NSUInteger i=0;i<self.fields.count;i++){UILabel *l=self.labels[i];UITextField *f=self.fields[i];l.frame=CGRectMake(x,y,w,22);y+=22+CSLabelGap;f.frame=CGRectMake(x,y,w,CSFieldHeight);y+=CSFieldHeight+CSPad;}
+    CGFloat h=ceil([self.hint sizeThatFits:CGSizeMake(w,CGFLOAT_MAX)].height);self.hint.frame=CGRectMake(x,y,w,h);y+=h+CSPad;
+    if(self.scenesButton){self.scenesButton.frame=CGRectMake(x,y,w,CSFieldHeight);y+=CSFieldHeight+CSPad;}
+    h=ceil([self.preview sizeThatFits:CGSizeMake(w,CGFLOAT_MAX)].height);self.preview.frame=CGRectMake(x,y,w,h);y+=h+CSPad;self.scroll.contentSize=CGSizeMake(self.scroll.bounds.size.width,y);
 }
 - (void)focus:(UIView *)v{[self.scroll scrollRectToVisible:CGRectInset(v.frame,0,-12) animated:YES];}
 - (void)keyboard:(NSNotification *)n{CGRect r=[self.view convertRect:[n.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue] fromView:nil];UIEdgeInsets inset=self.scroll.contentInset;inset.bottom=MAX(0,CGRectGetMaxY(self.view.bounds)-CGRectGetMinY(r));self.scroll.contentInset=inset;self.scroll.scrollIndicatorInsets=inset;for(UIView *v in self.fields)if(v.isFirstResponder)[self focus:v];}
@@ -446,8 +454,8 @@ static void ConfigureSheet(UIViewController *vc,NSMutableDictionary *sheet,BOOL 
 - (UITextField *)field:(NSString *)placeholder value:(NSString *)value numeric:(BOOL)numeric {
     UITextField *f=[UITextField new];f.borderStyle=UITextBorderStyleRoundedRect;f.font=[UIFont systemFontOfSize:19];f.delegate=self;f.placeholder=placeholder;f.text=value;f.keyboardType=numeric?UIKeyboardTypeNumberPad:UIKeyboardTypeDefault;f.autocapitalizationType=UITextAutocapitalizationTypeSentences;ThemeField(f);[f addTarget:self action:@selector(focus:) forControlEvents:UIControlEventEditingDidBegin];return f;
 }
-- (UITextView *)notes:(NSString *)value {UITextView *v=[UITextView new];v.font=[UIFont systemFontOfSize:19];v.text=value;v.layer.cornerRadius=6;ThemeNotes(v);return v;}
-- (void)addField:(UIView *)field label:(NSString *)label {UILabel *l=[UILabel new];l.text=label;l.font=[UIFont boldSystemFontOfSize:13];l.textColor=Muted();l.numberOfLines=2;[self.scroll addSubview:l];[self.scroll addSubview:field];[self.labels addObject:l];[self.fields addObject:field];}
+- (UITextView *)notes:(NSString *)value {UITextView *v=[UITextView new];v.font=[UIFont systemFontOfSize:19];v.text=value;ThemeNotes(v);return v;}
+- (void)addField:(UIView *)field label:(NSString *)label {UILabel *l=[UILabel new];l.text=label;l.font=[UIFont boldSystemFontOfSize:14];l.textColor=Muted();l.numberOfLines=2;[self.scroll addSubview:l];[self.scroll addSubview:field];[self.labels addObject:l];[self.fields addObject:field];}
 - (void)viewDidLoad {
     [super viewDidLoad];self.title=self.cue?@"Edit cue":@"New cue";self.view.backgroundColor=Canvas();
     self.navigationItem.leftBarButtonItem=[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemCancel target:self action:@selector(cancel)];
@@ -455,7 +463,7 @@ static void ConfigureSheet(UIViewController *vc,NSMutableDictionary *sheet,BOOL 
     self.scroll=[[UIScrollView alloc] initWithFrame:self.view.bounds];self.scroll.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;self.scroll.alwaysBounceVertical=YES;self.scroll.keyboardDismissMode=UIScrollViewKeyboardDismissModeOnDrag;[self.view addSubview:self.scroll];self.fields=[NSMutableArray array];self.labels=[NSMutableArray array];
     NSDictionary *seed=self.cue?:self.defaults?:@{};
     self.selectedScene=@{@"act":@(Act(seed)),@"scene":Scene(seed)};
-    self.sceneButton=[UIButton buttonWithType:UIButtonTypeSystem];self.sceneButton.backgroundColor=Surface();self.sceneButton.layer.cornerRadius=6;self.sceneButton.titleLabel.font=[UIFont boldSystemFontOfSize:19];self.sceneButton.titleLabel.adjustsFontSizeToFitWidth=YES;[self.sceneButton setTitle:[NamedSection(self.sheet,self.selectedScene) stringByAppendingString:@"  ▾"] forState:UIControlStateNormal];[self.sceneButton addTarget:self action:@selector(chooseScene) forControlEvents:UIControlEventTouchUpInside];[self addField:self.sceneButton label:@"ACT / SCENE"];
+    self.sceneButton=[UIButton buttonWithType:UIButtonTypeSystem];ThemeButton(self.sceneButton,NO);self.sceneButton.titleLabel.adjustsFontSizeToFitWidth=YES;[self.sceneButton setTitle:[NamedSection(self.sheet,self.selectedScene) stringByAppendingString:@"  ▾"] forState:UIControlStateNormal];[self.sceneButton addTarget:self action:@selector(chooseScene) forControlEvents:UIControlEventTouchUpInside];[self addField:self.sceneButton label:@"ACT / SCENE"];
     if(self.cue){self.following=[UISwitch new];[self addField:self.following label:@"MOVE THIS AND FOLLOWING CUES IN THE ORIGINAL SCENE"];}
     self.triggerField=[self field:@"e.g. On entrance" value:Str(self.cue[@"trigger"]) numeric:NO];[self addField:self.triggerField label:@"SHARED TRIGGER / STANDBY"];
     self.actionFields=[NSMutableArray array];self.noteFields=[NSMutableArray array];self.suggestions=[NSMutableArray array];self.touched=[NSMutableIndexSet indexSet];
@@ -486,7 +494,12 @@ static void ConfigureSheet(UIViewController *vc,NSMutableDictionary *sheet,BOOL 
     }
     self.applyingDefaults=NO;
 }
-- (void)viewDidLayoutSubviews {[super viewDidLayoutSubviews];CGFloat w=MAX(100,MIN(self.scroll.bounds.size.width-36,720)),x=(self.scroll.bounds.size.width-w)/2,y=16;for(NSUInteger i=0;i<self.fields.count;i++){UILabel *l=self.labels[i];UIView *v=self.fields[i];CGFloat lh=v==self.following?38:22;l.frame=CGRectMake(x,y,w,lh);y+=lh+4;CGFloat h=[v isKindOfClass:[UITextView class]]?100:44;if(v==self.following){v.frame=CGRectMake(x,y,51,31);h=34;}else v.frame=CGRectMake(x,y,w,h);y+=h+15;}self.scroll.contentSize=CGSizeMake(self.scroll.bounds.size.width,y);}
+- (void)viewDidLayoutSubviews{
+    [super viewDidLayoutSubviews];CGFloat w=CSFormContentWidth(self.scroll.bounds.size.width),x=(self.scroll.bounds.size.width-w)/2,y=CSPad;
+    for(NSUInteger i=0;i<self.fields.count;i++){UILabel *l=self.labels[i];UIView *v=self.fields[i];CGFloat lh=MAX(22,ceil([l sizeThatFits:CGSizeMake(w,CGFLOAT_MAX)].height));l.frame=CGRectMake(x,y,w,lh);y+=lh+CSLabelGap;
+        CGFloat h=[v isKindOfClass:[UITextView class]]?2*CSFieldHeight:CSFieldHeight;if(v==self.following){v.frame=CGRectMake(x,y+(CSFieldHeight-31)/2,51,31);}else v.frame=CGRectMake(x,y,w,h);y+=h+CSPad;
+    }self.scroll.contentSize=CGSizeMake(self.scroll.bounds.size.width,y);
+}
 - (void)focus:(UIView *)v {[self.scroll scrollRectToVisible:CGRectInset(v.frame,0,-12) animated:YES];}
 - (void)textFocus:(NSNotification *)n {if([self.fields containsObject:n.object])[self focus:n.object];}
 - (void)keyboard:(NSNotification *)n {CGRect r=[self.view convertRect:[n.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue] fromView:nil];CGFloat overlap=MAX(0,CGRectGetMaxY(self.view.bounds)-CGRectGetMinY(r));UIEdgeInsets inset=self.scroll.contentInset;inset.bottom=overlap;self.scroll.contentInset=inset;self.scroll.scrollIndicatorInsets=inset;for(UIView *v in self.fields)if(v.isFirstResponder)[self focus:v];}
@@ -513,7 +526,7 @@ static void ConfigureSheet(UIViewController *vc,NSMutableDictionary *sheet,BOOL 
 @property(nonatomic,strong) NSMutableArray *starts;
 @end
 @implementation CSJump
-- (void)viewDidLoad {[super viewDidLoad];self.title=@"Jump to scene";self.starts=[NSMutableArray array];for(NSUInteger i=0;i<self.cues.count;i++)if(i==0||!SameSection(self.cues[i],self.cues[i-1]))[self.starts addObject:@(i)];self.navigationItem.leftBarButtonItem=[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemCancel target:self action:@selector(close)];self.tableView.rowHeight=60;}
+- (void)viewDidLoad {[super viewDidLoad];self.title=@"Jump to scene";self.starts=[NSMutableArray array];for(NSUInteger i=0;i<self.cues.count;i++)if(i==0||!SameSection(self.cues[i],self.cues[i-1]))[self.starts addObject:@(i)];self.navigationItem.leftBarButtonItem=[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemCancel target:self action:@selector(close)];self.tableView.rowHeight=CSRowHeight;}
 - (void)close {[self dismissViewControllerAnimated:YES completion:nil];}
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)section{return self.starts.count;}
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)p{UITableViewCell *cell=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];NSInteger i=[self.starts[p.row] integerValue];cell.textLabel.text=NamedSection(self.sheet,self.cues[i]);cell.textLabel.adjustsFontSizeToFitWidth=YES;cell.detailTextLabel.text=[NSString stringWithFormat:@"Starts at Cue %ld · %@",(long)i+1,CueSummary(self.cues[i],self.sheet)];return cell;}
@@ -553,7 +566,7 @@ static const NSUInteger InkStrokeLimit=64,InkPointLimit=512,InkSheetBytes=2*1024
 @end
 @implementation CSInkView
 - (instancetype)initWithFrame:(CGRect)frame{
-    if((self=[super initWithFrame:frame])){self.backgroundColor=[UIColor clearColor];self.opaque=NO;self.clipsToBounds=YES;self.multipleTouchEnabled=YES;self.exclusiveTouch=YES;self.contentMode=UIViewContentModeRedraw;self.layer.cornerRadius=8;self.isAccessibilityElement=NO;self.strokes=@[];}return self;
+    if((self=[super initWithFrame:frame])){self.backgroundColor=[UIColor clearColor];self.opaque=NO;self.clipsToBounds=YES;self.multipleTouchEnabled=YES;self.exclusiveTouch=YES;self.contentMode=UIViewContentModeRedraw;self.layer.cornerRadius=CSRadius;self.isAccessibilityElement=NO;self.strokes=@[];}return self;
 }
 - (void)setStrokes:(NSArray *)strokes{_strokes=[strokes copy]?:@[];[self setNeedsDisplay];}
 - (void)cancelStroke{self.tracked=nil;self.pending=nil;self.classification=CSInkBegin(0,0,0);[self setNeedsDisplay];}
@@ -647,23 +660,23 @@ static NSData *NavigationStops(NSDictionary *sheet){
 @property(nonatomic,assign) BOOL navOthers;
 @end
 @implementation CSShow
-- (UITextView *)panel {UITextView *v=[UITextView new];v.backgroundColor=Surface();v.indicatorStyle=Dark()?UIScrollViewIndicatorStyleWhite:UIScrollViewIndicatorStyleBlack;v.layer.cornerRadius=8;v.editable=NO;v.selectable=NO;v.textContainerInset=UIEdgeInsetsMake(16,12,16,12);[self.view addSubview:v];return v;}
+- (UITextView *)panel {UITextView *v=[UITextView new];v.backgroundColor=Surface();v.indicatorStyle=Dark()?UIScrollViewIndicatorStyleWhite:UIScrollViewIndicatorStyleBlack;ThemeSurface(v,Surface());v.editable=NO;v.selectable=NO;v.textContainerInset=UIEdgeInsetsMake(CSInset,CSInset,CSInset,CSInset);v.textContainer.lineFragmentPadding=0;[self.view addSubview:v];return v;}
 - (UILabel *)label:(CGFloat)size color:(UIColor *)color {UILabel *l=[UILabel new];l.textColor=color;l.font=[UIFont boldSystemFontOfSize:size];l.textAlignment=NSTextAlignmentCenter;l.adjustsFontSizeToFitWidth=YES;[self.view addSubview:l];return l;}
 - (void)viewDidLoad {
     [super viewDidLoad];self.title=self.sheet[@"name"];self.view.backgroundColor=Canvas();
     self.breakTitle=[self label:48 color:Accent()];self.breakTitle.numberOfLines=2;self.breakMessage=[self label:23 color:Ink()];self.breakMessage.numberOfLines=0;
     self.sectionLabel=[self label:20 color:Muted()];self.counter=[self label:26 color:Accent()];
-    self.positionButton=[self button:@"Your position" action:@selector(choosePosition) color:ActionFill()];self.positionButton.titleLabel.font=[UIFont boldSystemFontOfSize:16];self.positionButton.titleLabel.adjustsFontSizeToFitWidth=YES;self.positionButton.titleLabel.minimumScaleFactor=.55;
-    self.otherToggle=[self button:@"Other spot" action:@selector(toggleOther) color:Raised()];self.otherToggle.titleLabel.font=[UIFont systemFontOfSize:15];
-    self.triggerBody=[self panel];self.triggerBody.backgroundColor=Raised();self.triggerBody.textContainerInset=UIEdgeInsetsMake(10,12,10,12);self.body=[self panel];self.otherBody=[self panel];self.previous=[self button:@"Previous" action:@selector(back) color:Raised()];self.next=[self button:@"GO / Next" action:@selector(advance) color:ActionFill()];
+    self.positionButton=[self button:@"Your position" action:@selector(choosePosition) color:ActionFill()];self.positionButton.titleLabel.font=[UIFont boldSystemFontOfSize:17];self.positionButton.titleLabel.adjustsFontSizeToFitWidth=YES;self.positionButton.titleLabel.minimumScaleFactor=.55;
+    self.otherToggle=[self button:@"Other spot" action:@selector(toggleOther) color:Raised()];self.otherToggle.titleLabel.font=[UIFont boldSystemFontOfSize:17];
+    self.triggerBody=[self panel];ThemeSurface(self.triggerBody,Surface());self.body=[self panel];self.otherBody=[self panel];self.previous=[self button:@"Previous" action:@selector(back) color:Raised()];self.next=[self button:@"GO / Next" action:@selector(advance) color:ActionFill()];
     self.inkMode=[self button:@"Scroll notes" action:@selector(toggleInkMode) color:Raised()];self.inkUndo=[self button:@"Undo ink" action:@selector(undoInk) color:Raised()];self.inkClear=[self button:@"Clear ink" action:@selector(clearInk) color:Raised()];
-    for(UIButton *b in @[self.inkMode,self.inkUndo,self.inkClear]){b.titleLabel.font=[UIFont systemFontOfSize:14];b.titleLabel.adjustsFontSizeToFitWidth=YES;b.titleLabel.minimumScaleFactor=.7;}
+    for(UIButton *b in @[self.inkMode,self.inkUndo,self.inkClear]){b.titleLabel.font=[UIFont boldSystemFontOfSize:16];b.titleLabel.adjustsFontSizeToFitWidth=YES;b.titleLabel.minimumScaleFactor=.7;}
     self.inkView=[[CSInkView alloc] initWithFrame:CGRectZero];[self.view addSubview:self.inkView];
     __weak CSShow *weakSelf=self;self.inkView.tapped=^(CGPoint point){CSShow *v=weakSelf;if(!v||v.presentedViewController||OnActBreak(v.sheet))return;CGPoint p=[v.inkView convertPoint:point toView:v.view];if(p.x<v.view.bounds.size.width/3.0){if(v.previous.enabled)[v back];}else if(v.next.enabled)[v advance];};
     self.inkView.finishedStroke=^(NSData *stroke){[weakSelf saveStroke:stroke];};
     self.upNextHeading=[self label:14 color:Muted()];self.upNextHeading.textAlignment=NSTextAlignmentLeft;self.upNextHeading.minimumScaleFactor=.65;
     self.upNextTrigger=[self panel];self.upNextMine=[self panel];self.upNextOthers=[self panel];
-    for(UITextView *v in @[self.upNextTrigger,self.upNextMine,self.upNextOthers]){v.backgroundColor=Raised();v.textContainerInset=UIEdgeInsetsMake(7,8,7,8);v.textContainer.lineFragmentPadding=0;v.layer.cornerRadius=6;v.scrollEnabled=YES;}
+    for(UITextView *v in @[self.upNextTrigger,self.upNextMine,self.upNextOthers]){ThemeSurface(v,Surface());v.textContainerInset=UIEdgeInsetsMake(CSGap,CSGap,CSGap,CSGap);v.textContainer.lineFragmentPadding=0;v.scrollEnabled=YES;}
     self.navigationItem.rightBarButtonItems=@[[[UIBarButtonItem alloc] initWithTitle:@"Jump" style:UIBarButtonItemStylePlain target:self action:@selector(jump)],[[UIBarButtonItem alloc] initWithTitle:@"Restart" style:UIBarButtonItemStylePlain target:self action:@selector(restart)]];
     UITapGestureRecognizer *tap=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapCue:)];
     tap.delegate=self;tap.numberOfTapsRequired=1;tap.numberOfTouchesRequired=1;tap.cancelsTouchesInView=YES;
@@ -684,46 +697,39 @@ static NSData *NavigationStops(NSDictionary *sheet){
     if(point.x<self.view.bounds.size.width/3.0){if(self.previous.enabled)[self back];}
     else if(self.next.enabled)[self advance];
 }
-- (UIButton *)button:(NSString *)title action:(SEL)action color:(UIColor *)color {UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];[b setTitle:title forState:UIControlStateNormal];[b setTitleColor:[color isEqual:Raised()]?Ink():[UIColor whiteColor] forState:UIControlStateNormal];[b setTitleColor:Muted() forState:UIControlStateDisabled];b.titleLabel.font=[UIFont boldSystemFontOfSize:23];b.backgroundColor=color;b.layer.cornerRadius=8;[b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];[self.view addSubview:b];return b;}
+- (UIButton *)button:(NSString *)title action:(SEL)action color:(UIColor *)color {UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];[b setTitle:title forState:UIControlStateNormal];ThemeButton(b,[color isEqual:ActionFill()]);b.titleLabel.font=[UIFont boldSystemFontOfSize:20];[b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];[self.view addSubview:b];return b;}
 - (void)viewWillAppear:(BOOL)animated {[super viewWillAppear:animated];self.oldIdle=[UIApplication sharedApplication].idleTimerDisabled;[UIApplication sharedApplication].idleTimerDisabled=YES;ApplyChrome(self.navigationController);}
 - (void)viewDidAppear:(BOOL)animated{[super viewDidAppear:animated];NSUserDefaults *d=[NSUserDefaults standardUserDefaults];[d setObject:self.sheet[@"syncID"] forKey:ActiveShowKey];SaveProgress(self.sheet);}
 - (void)viewWillDisappear:(BOOL)animated {[super viewWillDisappear:animated];[self.inkView cancelStroke];[UIApplication sharedApplication].idleTimerDisabled=self.oldIdle;SaveProgress(self.sheet);}
 - (void)didMoveToParentViewController:(UIViewController *)parent{[super didMoveToParentViewController:parent];if(!parent){NSUserDefaults *d=[NSUserDefaults standardUserDefaults];if([[d stringForKey:ActiveShowKey] isEqual:self.sheet[@"syncID"]]){[d removeObjectForKey:ActiveShowKey];}}}
-- (void)viewDidLayoutSubviews {
-    [super viewDidLayoutSubviews];CGFloat w=self.view.bounds.size.width,h=self.view.bounds.size.height,top=self.topLayoutGuide.length,bottom=self.bottomLayoutGuide.length,pad=16,bh=64;
+- (void)viewDidLayoutSubviews{
+    [super viewDidLayoutSubviews];CGFloat w=self.view.bounds.size.width,h=self.view.bounds.size.height,top=self.topLayoutGuide.length,bottom=self.bottomLayoutGuide.length;
+    CGFloat height=MAX(0,h-top-bottom);
+    BOOL tools=!self.inkMode.hidden,preview=!self.upNextHeading.hidden,trigger=!self.triggerBody.hidden;
+    CGFloat desired=trigger?[self.triggerBody sizeThatFits:CGSizeMake(MAX(1,w-2*CSPad),CGFLOAT_MAX)].height:0;
+    CSShowMetrics m=CSShowLayout(height,preview,trigger,tools,w<700,desired);
+    CGFloat pad=m.pad,gap=m.gap,width=MAX(0,w-2*pad),navY=h-bottom-pad-m.nav,bw=CSColumn(width,2,gap);
+    self.previous.frame=CGRectMake(pad,navY,bw,m.nav);self.next.frame=CGRectMake(pad+bw+gap,navY,bw,m.nav);
     if(!self.breakTitle.hidden){
-        CGFloat middle=(top+h-bottom-bh-2*pad)/2;
-        self.breakTitle.frame=CGRectMake(pad,middle-90,w-2*pad,95);
-        self.breakMessage.frame=CGRectMake(pad,middle+8,w-2*pad,95);
-        CGFloat bw=(w-3*pad)/2;self.previous.frame=CGRectMake(pad,h-bottom-bh-pad,bw,bh);self.next.frame=CGRectMake(2*pad+bw,h-bottom-bh-pad,bw,bh);return;
+        CGFloat contentTop=top+pad,contentHeight=MAX(0,navY-gap-contentTop),middle=contentTop+contentHeight/2;
+        CGFloat titleH=MIN(96,contentHeight*.42),messageH=MIN(100,contentHeight*.42);
+        self.breakTitle.frame=CGRectMake(pad,middle-titleH-gap/2,width,titleH);self.breakMessage.frame=CGRectMake(pad,middle+gap/2,width,messageH);return;
     }
-    self.sectionLabel.frame=CGRectMake(pad,top+6,w-2*pad,27);self.counter.frame=CGRectMake(pad,top+34,w-2*pad,34);
-    CGFloat cw=MIN(580,w-2*pad),toggleW=MIN(160,cw*.42),x=(w-cw)/2;
-    self.positionButton.frame=CGRectMake(x,top+73,self.otherToggle.hidden?cw:cw-toggleW-8,34);self.otherToggle.frame=CGRectMake(x+cw-toggleW,top+73,toggleW,34);
-    CGFloat y=top+119,end=h-bottom-bh-2*pad,width=w-2*pad;
-    // The preview is anchored above the existing navigation buttons. Use a compact strip in landscape.
-    if(!self.upNextHeading.hidden){
-        CGFloat remaining=MAX(1,end-y),stripH=MIN(112,MAX(54,remaining*.24)),headingH=19,gap=6;
-        CGFloat stripY=end-stripH;
-        self.upNextHeading.frame=CGRectMake(pad,stripY-headingH-3,width,headingH);
-        CGFloat column=(width-gap*(self.upNextOthers.hidden?1:2))/(self.upNextOthers.hidden?2:3);
-        self.upNextTrigger.frame=CGRectMake(pad,stripY,column,stripH);
-        self.upNextMine.frame=CGRectMake(pad+column+gap,stripY,column,stripH);
-        self.upNextOthers.frame=CGRectMake(pad+2*(column+gap),stripY,column,stripH);
-        end=MAX(y+1,stripY-headingH-11);
+    CGFloat y=top+pad;
+    CGFloat labelH=24;self.sectionLabel.frame=CGRectMake(pad,y,width,labelH);self.counter.frame=CGRectMake(pad,y+labelH,width,MAX(0,m.header-labelH));y+=m.header+gap;
+    CGFloat controlW=self.otherToggle.hidden?width:CSColumn(width,2,gap);
+    self.positionButton.frame=CGRectMake(pad,y,controlW,m.control);self.otherToggle.frame=CGRectMake(pad+controlW+gap,y,controlW,m.control);y+=m.control+gap;
+    if(trigger){self.triggerBody.frame=CGRectMake(pad,y,width,m.trigger);self.triggerBody.scrollEnabled=desired>m.trigger;y+=m.trigger+gap;}
+    if(tools){CGFloat tw=CSColumn(width,3,gap);self.inkMode.frame=CGRectMake(pad,y,tw,m.tools);self.inkUndo.frame=CGRectMake(pad+tw+gap,y,tw,m.tools);self.inkClear.frame=CGRectMake(pad+2*(tw+gap),y,tw,m.tools);y+=m.tools+gap;}
+    CGFloat end=navY-gap;
+    if(preview){CGFloat stripY=end-m.preview;self.upNextHeading.frame=CGRectMake(pad,stripY-24,width,20);NSInteger cols=self.upNextOthers.hidden?2:3;CGFloat column=CSColumn(width,(int)cols,gap);
+        self.upNextTrigger.frame=CGRectMake(pad,stripY,column,m.preview);self.upNextMine.frame=CGRectMake(pad+column+gap,stripY,column,m.preview);self.upNextOthers.frame=CGRectMake(pad+2*(column+gap),stripY,column,m.preview);end=stripY-24-gap;
     }
-    if(!self.triggerBody.hidden){CGFloat total=MAX(1,end-y);CGFloat desired=[self.triggerBody sizeThatFits:CGSizeMake(width,CGFLOAT_MAX)].height;CGFloat th=MIN(MAX(64,desired),MAX(44,total*.38));self.triggerBody.frame=CGRectMake(pad,y,width,th);self.triggerBody.scrollEnabled=desired>th;y+=th+10;}
-    CGFloat avail=MAX(1,end-y);
+    CGFloat avail=MAX(0,end-y);
     if(self.otherBody.hidden)self.body.frame=CGRectMake(pad,y,width,avail);
-    else if(w>=700){CGFloat left=(width-12)*.60;self.body.frame=CGRectMake(pad,y,left,avail);self.otherBody.frame=CGRectMake(pad+left+12,y,width-left-12,avail);}
-    else{CGFloat primary=(avail-10)*.60;self.body.frame=CGRectMake(pad,y,width,MAX(1,primary));self.otherBody.frame=CGRectMake(pad,y+primary+10,width,MAX(1,avail-primary-10));}
-    CGRect own=self.body.frame;CGFloat tools=MIN(32,MAX(0,own.size.height-20)),gap=4,bwInk=(own.size.width-2*gap)/3;
-    self.inkMode.frame=CGRectMake(own.origin.x,own.origin.y,bwInk,tools);
-    self.inkUndo.frame=CGRectMake(own.origin.x+bwInk+gap,own.origin.y,bwInk,tools);
-    self.inkClear.frame=CGRectMake(own.origin.x+2*(bwInk+gap),own.origin.y,bwInk,tools);
-    self.body.frame=CGRectMake(own.origin.x,own.origin.y+tools+3,own.size.width,MAX(1,own.size.height-tools-3));
+    else if(w>=700){CGFloat column=CSColumn(width,2,gap);self.body.frame=CGRectMake(pad,y,column,avail);self.otherBody.frame=CGRectMake(pad+column+gap,y,column,avail);}
+    else{CGFloat ph=CSColumn(avail,2,gap);self.body.frame=CGRectMake(pad,y,width,ph);self.otherBody.frame=CGRectMake(pad,y+ph+gap,width,ph);}
     if(!CGRectEqualToRect(self.inkView.frame,self.body.frame)){[self.inkView cancelStroke];self.inkView.frame=self.body.frame;[self.inkView setNeedsDisplay];}
-    CGFloat bw=(w-3*pad)/2;self.previous.frame=CGRectMake(pad,h-bottom-bh-pad,bw,bh);self.next.frame=CGRectMake(2*pad+bw,h-bottom-bh-pad,bw,bh);
 }
 - (NSArray *)currentInk{
     id stored=self.sheet[@"ink"][self.inkKey?:@""];if(![stored isKindOfClass:[NSArray class]])return @[];
@@ -884,7 +890,7 @@ static CGFloat CueTextHeight(NSAttributedString *text,CGFloat width){
 - (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)identifier{
     if((self=[super initWithStyle:UITableViewCellStyleDefault reuseIdentifier:identifier])){
         self.contentView.clipsToBounds=YES;self.accessoryType=UITableViewCellAccessoryNone;self.editingAccessoryType=UITableViewCellAccessoryNone;
-        self.deleteButton=[UIButton buttonWithType:UIButtonTypeCustom];self.deleteButton.backgroundColor=[UIColor colorWithRed:.86 green:.12 blue:.17 alpha:1];
+        self.deleteButton=[UIButton buttonWithType:UIButtonTypeCustom];self.deleteButton.backgroundColor=DestructiveFill();
         [self.deleteButton setTitle:@"Delete" forState:UIControlStateNormal];[self.deleteButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];self.deleteButton.titleLabel.font=[UIFont boldSystemFontOfSize:17];
         [self.deleteButton addTarget:self action:@selector(pressedDelete) forControlEvents:UIControlEventTouchUpInside];[self.contentView addSubview:self.deleteButton];
         self.foreground=[UIView new];self.foreground.backgroundColor=Surface();self.foreground.clipsToBounds=YES;[self.contentView addSubview:self.foreground];
@@ -900,7 +906,7 @@ static CGFloat CueTextHeight(NSAttributedString *text,CGFloat width){
     self.foreground.backgroundColor=Surface();
     self.foreground.frame=CGRectMake(-self.reveal,0,bounds.size.width,bounds.size.height);
     CGFloat width=MAX(0,MIN(CueTextWidth(self.tableWidth,self.cueEditing)-24,bounds.size.width-48));
-    self.fullLabel.frame=CGRectMake(36,10,width,MAX(0,bounds.size.height-20));
+    self.fullLabel.frame=CGRectMake(2*CSPad,CSGap,width,MAX(0,bounds.size.height-2*CSGap));
 }
 - (void)closeSwipe:(BOOL)animated{
     self.reveal=0;[self setNeedsLayout];
@@ -1031,7 +1037,7 @@ static CGFloat CueTextHeight(NSAttributedString *text,CGFloat width){
     NSNumber *key=@(i);NSAttributedString *text=[self.rowTexts objectForKey:key];if(!text){text=CueRowText(self.cues[i],i+1,self.sheet);[self.rowTexts setObject:text forKey:key];}return text;
 }
 - (CGFloat)tableView:(UITableView *)t heightForRowAtIndexPath:(NSIndexPath *)p{
-    if(![self isCue:p])return [[[self row:p] objectForKey:@"kind"] isEqual:@"act"]?54:46;
+    if(![self isCue:p])return [[[self row:p] objectForKey:@"kind"] isEqual:@"act"]?56:48;
     NSInteger i=[self global:p];NSString *key=[NSString stringWithFormat:@"%ld/%.1f/%d",(long)i,t.bounds.size.width,self.reordering];NSNumber *height=[self.rowHeights objectForKey:key];if(!height){height=@(MAX(54,CueTextHeight([self cachedText:i],MAX(40,CueTextWidth(t.bounds.size.width,self.reordering)-24))+24));[self.rowHeights setObject:height forKey:key];}return height.doubleValue;
 }
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)path {
@@ -1039,8 +1045,8 @@ static CGFloat CueTextHeight(NSAttributedString *text,CGFloat width){
     if(![self isCue:path]){
         UITableViewCell *cell=[t dequeueReusableCellWithIdentifier:@"fold"];if(!cell)cell=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:@"fold"];
         BOOL act=[row[@"kind"] isEqual:@"act"],closed=[row[@"closed"] boolValue];NSDictionary *cue=row[@"section"]?:self.cues[i];
-        cell.backgroundColor=act?Raised():Canvas();
-        cell.textLabel.font=[UIFont boldSystemFontOfSize:act?20:17];cell.textLabel.textColor=Ink();cell.indentationLevel=act?0:1;cell.indentationWidth=20;
+        cell.backgroundColor=act?Raised():Surface();
+        cell.textLabel.font=[UIFont boldSystemFontOfSize:act?20:17];cell.textLabel.textColor=Ink();cell.indentationLevel=act?0:1;cell.indentationWidth=CSPad;
         NSString *label=act?@"":SceneLabel(self.sheet,cue);cell.textLabel.text=[NSString stringWithFormat:@"%@  %@ %@%@",closed?@"▸":@"▾",act?@"Act":@"Scene",act?[NSString stringWithFormat:@"%ld",(long)Act(cue)]:SceneNumber(cue),label.length?[@" · " stringByAppendingString:label]:@""];cell.textLabel.adjustsFontSizeToFitWidth=YES;cell.textLabel.minimumScaleFactor=.65;cell.accessoryType=act?UITableViewCellAccessoryNone:UITableViewCellAccessoryDetailButton;cell.editingAccessoryType=cell.accessoryType;
         cell.detailTextLabel.text=self.reordering&&!act?@"Drop here · scene start":[NSString stringWithFormat:@"%@ cues",row[@"count"]];cell.detailTextLabel.textColor=Muted();return cell;
     }
@@ -1271,10 +1277,10 @@ static NSDictionary *DecodePairing(NSString *input){
 @end
 @implementation CSCompanion
 - (void)viewDidLoad{
-    [super viewDidLoad];self.title=@"Laptop companion";self.remote=@[];self.tableView.rowHeight=68;
+    [super viewDidLoad];self.title=@"Laptop companion";self.remote=@[];self.tableView.rowHeight=CSRowHeight;
     self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:@"Refresh" style:UIBarButtonItemStylePlain target:self action:@selector(fetch)];
     UIView *header=[[UIView alloc] initWithFrame:CGRectMake(0,0,self.tableView.bounds.size.width,100)];
-    self.status=[[UILabel alloc] initWithFrame:CGRectMake(16,8,header.bounds.size.width-32,84)];self.status.autoresizingMask=UIViewAutoresizingFlexibleWidth;self.status.numberOfLines=0;self.status.font=[UIFont systemFontOfSize:15];self.status.textColor=Muted();self.status.text=@"Scan the laptop QR code or enter its pairing code. Tap a laptop show to download; tap an iPad show to publish. Auto-refresh runs only in the library.";[header addSubview:self.status];self.tableView.tableHeaderView=header;
+    self.status=[[UILabel alloc] initWithFrame:CGRectMake(CSPad,CSGap,header.bounds.size.width-2*CSPad,84)];self.status.autoresizingMask=UIViewAutoresizingFlexibleWidth;self.status.numberOfLines=0;self.status.font=[UIFont systemFontOfSize:15];self.status.textColor=Muted();self.status.text=@"Scan the laptop QR code or enter its pairing code. Tap a laptop show to download; tap an iPad show to publish. Auto-refresh runs only in the library.";[header addSubview:self.status];self.tableView.tableHeaderView=header;
     if(PairToken().length&&CompanionURL(PairAddress()))[self fetch];
 }
 - (void)viewWillAppear:(BOOL)animated{[super viewWillAppear:animated];[self.navigationController setToolbarHidden:YES animated:animated];}
@@ -1368,9 +1374,9 @@ static NSDictionary *DecodePairing(NSString *input){
     [super viewDidLoad];self.title=@"CueSheet";
     self.filterButton=[[UIBarButtonItem alloc] initWithTitle:@"Filter / Sort" style:UIBarButtonItemStylePlain target:self action:@selector(filters)];
     self.navigationItem.rightBarButtonItems=@[[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAdd target:self action:@selector(addSheet)],self.filterButton];
-    self.navigationItem.leftBarButtonItems=@[self.editButtonItem,[[UIBarButtonItem alloc] initWithTitle:@"Companion" style:UIBarButtonItemStylePlain target:self action:@selector(companion)]];self.tableView.rowHeight=96;
+    self.navigationItem.leftBarButtonItems=@[self.editButtonItem,[[UIBarButtonItem alloc] initWithTitle:@"Companion" style:UIBarButtonItemStylePlain target:self action:@selector(companion)]];self.tableView.rowHeight=88;
     self.undoButton=[[UIBarButtonItem alloc] initWithTitle:@"Undo" style:UIBarButtonItemStylePlain target:self action:@selector(undoLibrary)];self.redoButton=[[UIBarButtonItem alloc] initWithTitle:@"Redo" style:UIBarButtonItemStylePlain target:self action:@selector(redoLibrary)];self.toolbarItems=@[self.undoButton,[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:nil],self.redoButton];
-    self.search=[[UISearchBar alloc] initWithFrame:CGRectMake(0,0,self.tableView.bounds.size.width,44)];self.search.placeholder=@"Search name, year, type or position";self.search.delegate=self;self.search.barStyle=Dark()?UIBarStyleBlack:UIBarStyleDefault;self.search.barTintColor=Canvas();self.search.keyboardAppearance=Dark()?UIKeyboardAppearanceDark:UIKeyboardAppearanceDefault;self.search.autocapitalizationType=UITextAutocapitalizationTypeNone;self.tableView.tableHeaderView=self.search;self.tableView.keyboardDismissMode=UIScrollViewKeyboardDismissModeOnDrag;
+    self.search=[[UISearchBar alloc] initWithFrame:CGRectMake(0,0,self.tableView.bounds.size.width,44)];self.search.placeholder=@"Search name, year, type or position";self.search.delegate=self;ThemeSearch(self.search);self.search.autocapitalizationType=UITextAutocapitalizationTypeNone;self.tableView.tableHeaderView=self.search;self.tableView.keyboardDismissMode=UIScrollViewKeyboardDismissModeOnDrag;
     NSUserDefaults *d=[NSUserDefaults standardUserDefaults];self.sortMode=[d integerForKey:@"CueSheet.Library.sort"];self.yearFilter=[d stringForKey:@"CueSheet.Library.year"]?:@"";self.typeFilter=[d stringForKey:@"CueSheet.Library.type"]?:@"";self.dateFilter=[d integerForKey:@"CueSheet.Library.date"];
 }
 - (void)viewWillAppear:(BOOL)animated{[super viewWillAppear:animated];[self.navigationController setToolbarHidden:NO animated:animated];[self refresh];}
@@ -1420,7 +1426,7 @@ static NSDictionary *DecodePairing(NSString *input){
 }
 - (void)appearance{
     [self.search resignFirstResponder];NSUserDefaults *d=[NSUserDefaults standardUserDefaults];[d setBool:!Dark() forKey:ThemeKey];[d synchronize];
-    [self applyTheme];self.search.barStyle=Dark()?UIBarStyleBlack:UIBarStyleDefault;self.search.barTintColor=Canvas();self.search.keyboardAppearance=Dark()?UIKeyboardAppearanceDark:UIKeyboardAppearanceDefault;[self refresh];
+    [self applyTheme];ThemeSearch(self.search);[self refresh];
 }
 - (void)filters{
     [self.search resignFirstResponder];UIAlertController *a=[UIAlertController alertControllerWithTitle:@"Filter and sort shows" message:@"Filters combine with your search." preferredStyle:UIAlertControllerStyleActionSheet];
