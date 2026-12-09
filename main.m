@@ -7,6 +7,7 @@
 #import <CommonCrypto/CommonDigest.h>
 #import "CSInkGesture.h"
 #import "CSCueNavigation.h"
+#import "CSSwipe.h"
 
 static NSString * const StoreKey = @"CueSheet.Library.v1";
 // The UI owns mutable data. Only isolated snapshots are passed to the writer queue.
@@ -53,7 +54,7 @@ static void ThemeField(UITextField *f){
 }
 static void ThemeNotes(UITextView *v){v.backgroundColor=Surface();v.textColor=Ink();v.tintColor=Accent();v.keyboardAppearance=Dark()?UIKeyboardAppearanceDark:UIKeyboardAppearanceDefault;v.layer.borderWidth=1;v.layer.borderColor=Border().CGColor;}
 static void ThemeCell(UITableViewCell *c){
-    if([c.reuseIdentifier isEqual:@"fullCue"]){c.backgroundColor=[UIColor clearColor];c.contentView.backgroundColor=Surface();c.contentView.clipsToBounds=YES;}
+    if([c.reuseIdentifier isEqual:@"fullCue"]){c.backgroundColor=Surface();c.contentView.backgroundColor=Surface();}
     else if(![c.reuseIdentifier isEqual:@"fold"])c.backgroundColor=Surface();
     c.textLabel.textColor=Ink();c.detailTextLabel.textColor=Muted();c.tintColor=Accent();
     UIView *selected=[UIView new];selected.backgroundColor=Raised();c.selectedBackgroundView=selected;
@@ -778,16 +779,67 @@ static CGFloat CueTextHeight(NSAttributedString *text,CGFloat width){
     CGRect r=[text boundingRectWithSize:CGSizeMake(width,CGFLOAT_MAX) options:NSStringDrawingUsesLineFragmentOrigin|NSStringDrawingUsesFontLeading context:nil];
     return ceil(r.size.height)+4;
 }
-@interface CSFullCueCell : UITableViewCell
+@interface CSFullCueCell : UITableViewCell <UIGestureRecognizerDelegate>
 @property(nonatomic,strong) UILabel *fullLabel;
+@property(nonatomic,strong) UIView *foreground;
+@property(nonatomic,strong) UIButton *deleteButton;
+@property(nonatomic,strong) UIPanGestureRecognizer *swipe;
 @property(nonatomic,assign) CGFloat tableWidth;
 @property(nonatomic,assign) BOOL cueEditing;
+@property(nonatomic,assign) CGFloat reveal;
+@property(nonatomic,assign) CGFloat initialReveal;
+@property(nonatomic,copy) void (^willReveal)(CSFullCueCell *);
+@property(nonatomic,copy) void (^deleteCue)(void);
+- (void)closeSwipe:(BOOL)animated;
 @end
 @implementation CSFullCueCell
-- (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)identifier {
-    if((self=[super initWithStyle:UITableViewCellStyleDefault reuseIdentifier:identifier])){self.fullLabel=[UILabel new];self.fullLabel.numberOfLines=0;self.fullLabel.lineBreakMode=NSLineBreakByWordWrapping;[self.contentView addSubview:self.fullLabel];self.accessoryType=UITableViewCellAccessoryDisclosureIndicator;self.editingAccessoryType=UITableViewCellAccessoryNone;}return self;
+- (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)identifier{
+    if((self=[super initWithStyle:UITableViewCellStyleDefault reuseIdentifier:identifier])){
+        self.contentView.clipsToBounds=YES;self.accessoryType=UITableViewCellAccessoryNone;self.editingAccessoryType=UITableViewCellAccessoryNone;
+        self.deleteButton=[UIButton buttonWithType:UIButtonTypeCustom];self.deleteButton.backgroundColor=[UIColor colorWithRed:.86 green:.12 blue:.17 alpha:1];
+        [self.deleteButton setTitle:@"Delete" forState:UIControlStateNormal];[self.deleteButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];self.deleteButton.titleLabel.font=[UIFont boldSystemFontOfSize:17];
+        [self.deleteButton addTarget:self action:@selector(pressedDelete) forControlEvents:UIControlEventTouchUpInside];[self.contentView addSubview:self.deleteButton];
+        self.foreground=[UIView new];self.foreground.backgroundColor=Surface();self.foreground.clipsToBounds=YES;[self.contentView addSubview:self.foreground];
+        self.fullLabel=[UILabel new];self.fullLabel.numberOfLines=0;self.fullLabel.lineBreakMode=NSLineBreakByWordWrapping;[self.foreground addSubview:self.fullLabel];
+        self.swipe=[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(drag:)];self.swipe.delegate=self;self.swipe.maximumNumberOfTouches=1;self.swipe.cancelsTouchesInView=YES;[self.foreground addGestureRecognizer:self.swipe];
+        self.deleteButton.hidden=YES;
+    }return self;
 }
-- (void)layoutSubviews{[super layoutSubviews];CGFloat width=MAX(0,MIN(CueTextWidth(self.tableWidth,self.cueEditing)-24,self.contentView.bounds.size.width-48));self.fullLabel.frame=CGRectMake(36,10,width,MAX(0,self.contentView.bounds.size.height-20));}
+- (CGFloat)actionWidth{return MIN(96,self.contentView.bounds.size.width);}
+- (void)layoutSubviews{
+    [super layoutSubviews];CGRect bounds=self.contentView.bounds;CGFloat action=[self actionWidth];self.reveal=MIN(self.reveal,action);
+    self.deleteButton.frame=CGRectMake(bounds.size.width-action,0,action,bounds.size.height);
+    self.foreground.backgroundColor=Surface();
+    self.foreground.frame=CGRectMake(-self.reveal,0,bounds.size.width,bounds.size.height);
+    CGFloat width=MAX(0,MIN(CueTextWidth(self.tableWidth,self.cueEditing)-24,bounds.size.width-48));
+    self.fullLabel.frame=CGRectMake(36,10,width,MAX(0,bounds.size.height-20));
+}
+- (void)closeSwipe:(BOOL)animated{
+    self.reveal=0;[self setNeedsLayout];
+    if(animated){[UIView animateWithDuration:.15 animations:^{[self layoutIfNeeded];} completion:^(BOOL finished){if(self.reveal==0)self.deleteButton.hidden=YES;}];}
+    else{[self.foreground.layer removeAllAnimations];[self layoutIfNeeded];self.deleteButton.hidden=YES;}
+}
+- (void)setCueEditing:(BOOL)editing{
+    _cueEditing=editing;if(editing)[self closeSwipe:NO];self.swipe.enabled=!editing;
+}
+- (void)prepareForReuse{[super prepareForReuse];self.willReveal=nil;self.deleteCue=nil;self.initialReveal=0;[self closeSwipe:NO];}
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gesture{
+    if(gesture!=self.swipe||self.cueEditing)return NO;CGPoint v=[self.swipe velocityInView:self.contentView];return CSSwipeHorizontal(v.x,v.y,self.reveal>0);
+}
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)a shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)b{
+    return a==self.swipe&&[b.view isKindOfClass:[UITableView class]]&&b==((UITableView *)b.view).panGestureRecognizer;
+}
+- (void)drag:(UIPanGestureRecognizer *)pan{
+    CGFloat width=[self actionWidth];if(width<=0)return;
+    if(pan.state==UIGestureRecognizerStateBegan){self.initialReveal=self.reveal;if(self.willReveal)self.willReveal(self);self.deleteButton.hidden=NO;}
+    if(pan.state==UIGestureRecognizerStateBegan||pan.state==UIGestureRecognizerStateChanged){
+        self.reveal=CSSwipeOffset(self.initialReveal,[pan translationInView:self.contentView].x,width);[self setNeedsLayout];[self layoutIfNeeded];
+    }else if(pan.state==UIGestureRecognizerStateEnded){
+        if(CSSwipeFinish(self.reveal,width,[pan velocityInView:self.contentView].x)){self.reveal=width;[self setNeedsLayout];[UIView animateWithDuration:.15 animations:^{[self layoutIfNeeded];}];}
+        else [self closeSwipe:YES];
+    }else if(pan.state==UIGestureRecognizerStateCancelled||pan.state==UIGestureRecognizerStateFailed){[self closeSwipe:YES];}
+}
+- (void)pressedDelete{void (^callback)(void)=self.deleteCue;[self closeSwipe:YES];if(callback)callback();}
 @end
 
 @interface CSCues : CSThemedTable
@@ -801,10 +853,13 @@ static CGFloat CueTextHeight(NSAttributedString *text,CGFloat width){
 @property(nonatomic,strong) UIBarButtonItem *addButton;
 @property(nonatomic,strong) UIBarButtonItem *undoButton;
 @property(nonatomic,strong) UIBarButtonItem *redoButton;
+@property(nonatomic,strong) UIBarButtonItem *reorderButton;
+@property(nonatomic,weak) CSFullCueCell *openSwipe;
+@property(nonatomic,assign) BOOL reordering;
 @end
 @implementation CSCues
 - (NSMutableArray *)cues{return self.sheet[@"cues"];}
-- (void)viewDidLoad {[super viewDidLoad];self.title=self.sheet[@"name"];self.tableView.rowHeight=85;self.tableView.estimatedRowHeight=100;self.rowTexts=[NSCache new];self.rowTexts.countLimit=300;self.rowHeights=[NSCache new];self.rowHeights.countLimit=1200;self.closedActs=[NSMutableSet setWithArray:self.sheet[@"collapsedActs"]?:@[]];self.closedScenes=[NSMutableSet setWithArray:self.sheet[@"collapsedScenes"]?:@[]];self.addButton=[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAdd target:self action:@selector(addMenu)];self.navigationItem.rightBarButtonItems=@[self.addButton,self.editButtonItem];self.undoButton=[[UIBarButtonItem alloc] initWithTitle:@"Undo" style:UIBarButtonItemStylePlain target:self action:@selector(undoEdit)];self.redoButton=[[UIBarButtonItem alloc] initWithTitle:@"Redo" style:UIBarButtonItemStylePlain target:self action:@selector(redoEdit)];self.toolbarItems=@[self.undoButton,self.redoButton,[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:nil],[[UIBarButtonItem alloc] initWithTitle:@"Sheet settings" style:UIBarButtonItemStylePlain target:self action:@selector(settings)],[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:nil],[[UIBarButtonItem alloc] initWithTitle:@"Show mode" style:UIBarButtonItemStyleDone target:self action:@selector(show)]];}
+- (void)viewDidLoad {[super viewDidLoad];self.title=self.sheet[@"name"];self.tableView.rowHeight=85;self.tableView.estimatedRowHeight=100;self.rowTexts=[NSCache new];self.rowTexts.countLimit=300;self.rowHeights=[NSCache new];self.rowHeights.countLimit=1200;self.closedActs=[NSMutableSet setWithArray:self.sheet[@"collapsedActs"]?:@[]];self.closedScenes=[NSMutableSet setWithArray:self.sheet[@"collapsedScenes"]?:@[]];self.addButton=[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAdd target:self action:@selector(addMenu)];self.reorderButton=[[UIBarButtonItem alloc] initWithTitle:@"Edit" style:UIBarButtonItemStylePlain target:self action:@selector(toggleReordering)];self.navigationItem.rightBarButtonItems=@[self.addButton,self.reorderButton];self.undoButton=[[UIBarButtonItem alloc] initWithTitle:@"Undo" style:UIBarButtonItemStylePlain target:self action:@selector(undoEdit)];self.redoButton=[[UIBarButtonItem alloc] initWithTitle:@"Redo" style:UIBarButtonItemStylePlain target:self action:@selector(redoEdit)];self.toolbarItems=@[self.undoButton,self.redoButton,[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:nil],[[UIBarButtonItem alloc] initWithTitle:@"Sheet settings" style:UIBarButtonItemStylePlain target:self action:@selector(settings)],[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:nil],[[UIBarButtonItem alloc] initWithTitle:@"Show mode" style:UIBarButtonItemStyleDone target:self action:@selector(show)]];}
 - (void)viewWillAppear:(BOOL)animated{[super viewWillAppear:animated];[self.navigationController setToolbarHidden:NO animated:animated];[self refresh];}
 - (void)viewWillDisappear:(BOOL)animated{[super viewWillDisappear:animated];[self.navigationController setToolbarHidden:YES animated:animated];}
 - (NSString *)actKey:(NSDictionary *)cue{return [NSString stringWithFormat:@"%ld",(long)Act(cue)];}
@@ -814,12 +869,12 @@ static CGFloat CueTextHeight(NSAttributedString *text,CGFloat width){
     NSInteger count=self.cues.count,i=0;
     while(i<count){
         NSDictionary *first=self.cues[i];NSInteger actEnd=i+1;while(actEnd<count&&Act(self.cues[actEnd])==Act(first))actEnd++;
-        NSString *ak=[self actKey:first];BOOL folded=!self.isEditing&&[self.closedActs containsObject:ak];
+        NSString *ak=[self actKey:first];BOOL folded=!self.reordering&&[self.closedActs containsObject:ak];
         NSMutableArray *rows=[NSMutableArray arrayWithObject:@{@"kind":@"act",@"index":@(i),@"count":@(actEnd-i),@"key":ak,@"closed":@(folded)}];
         if(!folded){
             NSInteger j=i;while(j<actEnd){
                 NSDictionary *cue=self.cues[j];NSInteger sceneEnd=j+1;while(sceneEnd<actEnd&&SameSection(cue,self.cues[sceneEnd]))sceneEnd++;
-                NSString *sk=[self sceneKey:cue];BOOL closed=!self.isEditing&&[self.closedScenes containsObject:sk];
+                NSString *sk=[self sceneKey:cue];BOOL closed=!self.reordering&&[self.closedScenes containsObject:sk];
                 [rows addObject:@{@"kind":@"scene",@"index":@(j),@"count":@(sceneEnd-j),@"key":sk,@"closed":@(closed)}];
                 if(!closed)for(NSInteger k=j;k<sceneEnd;k++)[rows addObject:@{@"kind":@"cue",@"index":@(k),@"key":sk}];
                 j=sceneEnd;
@@ -827,11 +882,12 @@ static CGFloat CueTextHeight(NSAttributedString *text,CGFloat width){
         }
         [self.groups addObject:rows];i=actEnd;
     }
-    if(self.isEditing&&self.groups.count){NSMutableArray *flat=[NSMutableArray array];for(NSArray *rows in self.groups)[flat addObjectsFromArray:rows];self.groups=[NSMutableArray arrayWithObject:flat];}
+    if(self.reordering&&self.groups.count){NSMutableArray *flat=[NSMutableArray array];for(NSArray *rows in self.groups)[flat addObjectsFromArray:rows];self.groups=[NSMutableArray arrayWithObject:flat];}
 }
-- (void)refresh {[self.rowTexts removeAllObjects];[self.rowHeights removeAllObjects];self.title=self.isEditing?@"Move cues":self.sheet[@"name"];self.undoButton.enabled=CanHistory(SheetScope(self.sheet),NO);self.redoButton.enabled=CanHistory(SheetScope(self.sheet),YES);self.undoButton.accessibilityLabel=[@"Undo " stringByAppendingString:HistoryTitle(SheetScope(self.sheet),NO)];self.redoButton.accessibilityLabel=[@"Redo " stringByAppendingString:HistoryTitle(SheetScope(self.sheet),YES)];[self buildGroups];[self.tableView reloadData];UIBarButtonItem *show=self.toolbarItems.lastObject;show.enabled=self.cues.count>0;NSInteger p=[self.sheet[@"position"] integerValue];show.title=OnActBreak(self.sheet)?@"Resume intermission":p>0&&p<(NSInteger)self.cues.count?[NSString stringWithFormat:@"Resume cue %ld",(long)p+1]:p>0&&p==(NSInteger)self.cues.count?@"Show complete":@"Show mode";UILabel *empty=[UILabel new];empty.text=@"No cues yet. Tap + to add Cue 1.";empty.textAlignment=NSTextAlignmentCenter;empty.textColor=Muted();empty.numberOfLines=0;self.tableView.backgroundView=self.cues.count?nil:empty;}
+- (void)closeOpenSwipe:(BOOL)animated{[self.openSwipe closeSwipe:animated];self.openSwipe=nil;}
+- (void)refresh {[self closeOpenSwipe:NO];[self.rowTexts removeAllObjects];[self.rowHeights removeAllObjects];self.title=self.reordering?@"Move cues":self.sheet[@"name"];self.undoButton.enabled=CanHistory(SheetScope(self.sheet),NO);self.redoButton.enabled=CanHistory(SheetScope(self.sheet),YES);self.undoButton.accessibilityLabel=[@"Undo " stringByAppendingString:HistoryTitle(SheetScope(self.sheet),NO)];self.redoButton.accessibilityLabel=[@"Redo " stringByAppendingString:HistoryTitle(SheetScope(self.sheet),YES)];[self buildGroups];[self.tableView reloadData];UIBarButtonItem *show=self.toolbarItems.lastObject;show.enabled=self.cues.count>0;NSInteger p=[self.sheet[@"position"] integerValue];show.title=OnActBreak(self.sheet)?@"Resume intermission":p>0&&p<(NSInteger)self.cues.count?[NSString stringWithFormat:@"Resume cue %ld",(long)p+1]:p>0&&p==(NSInteger)self.cues.count?@"Show complete":@"Show mode";UILabel *empty=[UILabel new];empty.text=@"No cues yet. Tap + to add Cue 1.";empty.textAlignment=NSTextAlignmentCenter;empty.textColor=Muted();empty.numberOfLines=0;self.tableView.backgroundView=self.cues.count?nil:empty;}
 - (void)stepHistory:(BOOL)redo{
-    [self setEditing:NO animated:NO];if(!RestoreEdit(self.sheet,redo)){[self refresh];Alert(self,@"History unavailable",@"The show has changed since this edit was recorded.");return;}[self refresh];
+    [self setReorderingMode:NO];if(!RestoreEdit(self.sheet,redo)){[self refresh];Alert(self,@"History unavailable",@"The show has changed since this edit was recorded.");return;}[self refresh];
 }
 - (void)undoEdit{[self stepHistory:NO];}
 - (void)redoEdit{[self stepHistory:YES];}
@@ -845,7 +901,7 @@ static CGFloat CueTextHeight(NSAttributedString *text,CGFloat width){
 - (void)settings{
     ConfigureSheet(self,self.sheet,NO,^{self.title=self.sheet[@"name"];[[CSStore shared] save];[self refresh];});
 }
-- (void)show {if(!self.cues.count)return;[self setEditing:NO animated:NO];CSShow *vc=[CSShow new];vc.sheet=self.sheet;[self.navigationController pushViewController:vc animated:YES];}
+- (void)show {if(!self.cues.count)return;[self setReorderingMode:NO];CSShow *vc=[CSShow new];vc.sheet=self.sheet;[self.navigationController pushViewController:vc animated:YES];}
 - (void)addMenu {
     NSDictionary *last=self.cues.lastObject?:@{};NSInteger act=Act(last),scene=Scene(last),spot=SelectedPosition(self.sheet);
     if(!self.cues.count){[self editCueAt:NSNotFound defaults:@{@"act":@1,@"scene":@1,@"spot":@(spot)}];return;}
@@ -871,50 +927,56 @@ static CGFloat CueTextHeight(NSAttributedString *text,CGFloat width){
     UINavigationController *nav=[[UINavigationController alloc] initWithRootViewController:vc];nav.modalPresentationStyle=UIModalPresentationFormSheet;ApplyChrome(nav);[self presentViewController:nav animated:YES completion:nil];
 }
 - (void)saveFolds{self.sheet[@"collapsedActs"]=self.closedActs.allObjects;self.sheet[@"collapsedScenes"]=self.closedScenes.allObjects;[[CSStore shared] save];}
-- (NSDictionary *)row:(NSIndexPath *)p{return self.groups[p.section][p.row];}
+- (NSDictionary *)row:(NSIndexPath *)p{if(!p||p.section<0||p.section>=(NSInteger)self.groups.count)return nil;NSArray *rows=self.groups[p.section];if(p.row<0||p.row>=(NSInteger)rows.count)return nil;return rows[p.row];}
 - (BOOL)isCue:(NSIndexPath *)p{return [[self row:p][@"kind"] isEqual:@"cue"];}
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)t{return self.groups.count;}
 - (NSInteger)global:(NSIndexPath *)p{return [[self row:p][@"index"] integerValue];}
-- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)section{return [self.groups[section] count];}
+- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)section{return section>=0&&section<(NSInteger)self.groups.count?[self.groups[section] count]:0;}
 - (NSAttributedString *)cachedText:(NSInteger)i{
     NSNumber *key=@(i);NSAttributedString *text=[self.rowTexts objectForKey:key];if(!text){text=CueRowText(self.cues[i],i+1,self.sheet);[self.rowTexts setObject:text forKey:key];}return text;
 }
 - (CGFloat)tableView:(UITableView *)t heightForRowAtIndexPath:(NSIndexPath *)p{
     if(![self isCue:p])return [[[self row:p] objectForKey:@"kind"] isEqual:@"act"]?54:46;
-    NSInteger i=[self global:p];NSString *key=[NSString stringWithFormat:@"%ld/%.1f/%d",(long)i,t.bounds.size.width,self.isEditing];NSNumber *height=[self.rowHeights objectForKey:key];if(!height){height=@(MAX(54,CueTextHeight([self cachedText:i],MAX(40,CueTextWidth(t.bounds.size.width,self.isEditing)-24))+24));[self.rowHeights setObject:height forKey:key];}return height.doubleValue;
+    NSInteger i=[self global:p];NSString *key=[NSString stringWithFormat:@"%ld/%.1f/%d",(long)i,t.bounds.size.width,self.reordering];NSNumber *height=[self.rowHeights objectForKey:key];if(!height){height=@(MAX(54,CueTextHeight([self cachedText:i],MAX(40,CueTextWidth(t.bounds.size.width,self.reordering)-24))+24));[self.rowHeights setObject:height forKey:key];}return height.doubleValue;
 }
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)path {
-    NSDictionary *row=[self row:path];NSInteger i=[self global:path];
+    NSDictionary *row=[self row:path];NSInteger i=[self global:path];if(!row||i<0||i>=(NSInteger)self.cues.count)return [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
     if(![self isCue:path]){
         UITableViewCell *cell=[t dequeueReusableCellWithIdentifier:@"fold"];if(!cell)cell=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:@"fold"];
         BOOL act=[row[@"kind"] isEqual:@"act"],closed=[row[@"closed"] boolValue];NSDictionary *cue=self.cues[i];
         cell.backgroundColor=act?Raised():Canvas();
         cell.textLabel.font=[UIFont boldSystemFontOfSize:act?20:17];cell.textLabel.textColor=Ink();cell.indentationLevel=act?0:1;cell.indentationWidth=20;
         NSString *label=act?@"":SceneLabel(self.sheet,cue);cell.textLabel.text=[NSString stringWithFormat:@"%@  %@ %ld%@",closed?@"▸":@"▾",act?@"Act":@"Scene",(long)(act?Act(cue):Scene(cue)),label.length?[@" · " stringByAppendingString:label]:@""];cell.textLabel.adjustsFontSizeToFitWidth=YES;cell.textLabel.minimumScaleFactor=.65;cell.accessoryType=act?UITableViewCellAccessoryNone:UITableViewCellAccessoryDetailButton;cell.editingAccessoryType=cell.accessoryType;
-        cell.detailTextLabel.text=self.isEditing&&!act?@"Drop here · scene start":[NSString stringWithFormat:@"%@ cues",row[@"count"]];cell.detailTextLabel.textColor=Muted();return cell;
+        cell.detailTextLabel.text=self.reordering&&!act?@"Drop here · scene start":[NSString stringWithFormat:@"%@ cues",row[@"count"]];cell.detailTextLabel.textColor=Muted();return cell;
     }
     CSFullCueCell *c=[t dequeueReusableCellWithIdentifier:@"fullCue"];if(!c)c=[[CSFullCueCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"fullCue"];
-    c.fullLabel.attributedText=[self cachedText:i];c.tableWidth=t.bounds.size.width;c.cueEditing=self.isEditing;[c setNeedsLayout];return c;
+    c.fullLabel.attributedText=[self cachedText:i];c.tableWidth=t.bounds.size.width;c.cueEditing=self.reordering;id cue=self.cues[i];__weak CSCues *weakSelf=self;c.willReveal=^(CSFullCueCell *cell){CSCues *v=weakSelf;if(v.openSwipe!=cell)[v closeOpenSwipe:YES];v.openSwipe=cell;};c.deleteCue=^{[weakSelf confirmDeleteCue:cue];};[c setNeedsLayout];return c;
 }
-- (void)setEditing:(BOOL)editing animated:(BOOL)animated{
-    // A single expanded section permits native iOS 9 reorder handles to cross acts.
-    [super setEditing:editing animated:NO];[self refresh];
+- (void)toggleReordering{[self setReorderingMode:!self.reordering];}
+- (void)setReorderingMode:(BOOL)editing{
+    if(self.reordering==editing)return;
+    [self closeOpenSwipe:NO];self.reordering=editing;
+    [super setEditing:editing animated:NO];self.reorderButton.title=editing?@"Done":@"Edit";[self refresh];
 }
 - (void)viewWillTransitionToSize:(CGSize)size withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator{
     [super viewWillTransitionToSize:size withTransitionCoordinator:coordinator];[coordinator animateAlongsideTransition:nil completion:^(id<UIViewControllerTransitionCoordinatorContext> context){[self.tableView reloadData];}];
 }
 - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)p{
-    [t deselectRowAtIndexPath:p animated:YES];if(self.isEditing)return;NSDictionary *r=[self row:p];
+    [t deselectRowAtIndexPath:p animated:YES];if(self.reordering)return;if(self.openSwipe){[self closeOpenSwipe:YES];return;}NSDictionary *r=[self row:p];if(!r)return;
     if([self isCue:p]){[self editCueAt:[self global:p] defaults:nil];return;}
     NSMutableSet *set=[r[@"kind"] isEqual:@"act"]?self.closedActs:self.closedScenes;
     if([set containsObject:r[@"key"]])[set removeObject:r[@"key"]];else [set addObject:r[@"key"]];
     [self saveFolds];[self refresh];
 }
 - (void)tableView:(UITableView *)t accessoryButtonTappedForRowWithIndexPath:(NSIndexPath *)p{NSDictionary *row=[self row:p];if([row[@"kind"] isEqual:@"scene"])[self labelScene:self.cues[[self global:p]]];}
-- (BOOL)tableView:(UITableView *)t canEditRowAtIndexPath:(NSIndexPath *)p{return [self isCue:p];}
-- (BOOL)tableView:(UITableView *)t canMoveRowAtIndexPath:(NSIndexPath *)p{return [self isCue:p];}
+// No native swipe/edit actions: iOS 9's editing transitions can invalidate the folded row model.
+- (BOOL)tableView:(UITableView *)t canEditRowAtIndexPath:(NSIndexPath *)p{return self.reordering&&[self isCue:p];}
+- (UITableViewCellEditingStyle)tableView:(UITableView *)t editingStyleForRowAtIndexPath:(NSIndexPath *)p{return UITableViewCellEditingStyleNone;}
+- (BOOL)tableView:(UITableView *)t shouldIndentWhileEditingRowAtIndexPath:(NSIndexPath *)p{return NO;}
+- (BOOL)tableView:(UITableView *)t canMoveRowAtIndexPath:(NSIndexPath *)p{return self.reordering&&[self isCue:p];}
+- (void)scrollViewWillBeginDragging:(UIScrollView *)scrollView{if(self.openSwipe&&self.openSwipe.swipe.state!=UIGestureRecognizerStateBegan&&self.openSwipe.swipe.state!=UIGestureRecognizerStateChanged)[self closeOpenSwipe:YES];}
 - (NSIndexPath *)tableView:(UITableView *)t targetIndexPathForMoveFromRowAtIndexPath:(NSIndexPath *)source toProposedIndexPath:(NSIndexPath *)proposed {
-    if(!self.isEditing||source.section!=0||proposed.section!=0||proposed.row<0||proposed.row>=(NSInteger)[self.groups[0] count])return source;
+    if(!self.reordering||source.section!=0||proposed.section!=0||proposed.row<0||proposed.row>=(NSInteger)[self.groups[0] count])return source;
     NSDictionary *row=[self row:proposed];
     // Scene headings are valid drop targets (insert at the start of that scene).
     // An act heading redirects to its first scene heading rather than creating an ambiguous scene.
@@ -927,7 +989,7 @@ static CGFloat CueTextHeight(NSAttributedString *text,CGFloat width){
 }
 - (void)tableView:(UITableView *)t moveRowAtIndexPath:(NSIndexPath *)from toIndexPath:(NSIndexPath *)to{
     if([from isEqual:to])return;
-    if(!self.isEditing||from.section!=0||to.section!=0||from.row<0||to.row<0||from.row>=(NSInteger)[self.groups[0] count]||to.row>=(NSInteger)[self.groups[0] count]||![self isCue:from]){dispatch_async(dispatch_get_main_queue(),^{[self refresh];});return;}
+    if(!self.reordering||from.section!=0||to.section!=0||from.row<0||to.row<0||from.row>=(NSInteger)[self.groups[0] count]||to.row>=(NSInteger)[self.groups[0] count]||![self isCue:from]){dispatch_async(dispatch_get_main_queue(),^{[self refresh];});return;}
     NSDictionary *destination=[self row:to];BOOL header=![destination[@"kind"] isEqual:@"cue"];
     NSInteger a=[self global:from],b=[destination[@"index"] integerValue],old=[self.sheet[@"position"] integerValue];
     NSMutableDictionary *cue=self.cues[a];NSDictionary *target=self.cues[b];NSInteger act=Act(target),scene=Scene(target);BOOL sectionChanged=!SameSection(cue,target);
@@ -947,13 +1009,13 @@ static CGFloat CueTextHeight(NSAttributedString *text,CGFloat width){
     // A source scene/act can disappear when its final cue moves; refresh after the move completes.
     dispatch_async(dispatch_get_main_queue(),^{[self refresh];});
 }
-- (NSArray *)tableView:(UITableView *)t editActionsForRowAtIndexPath:(NSIndexPath *)p{
-    if(![self isCue:p])return @[];
-    UITableViewRowAction *action=[UITableViewRowAction rowActionWithStyle:UITableViewRowActionStyleDestructive title:@"Delete" handler:^(UITableViewRowAction *a,NSIndexPath *index){[self tableView:t commitEditingStyle:UITableViewCellEditingStyleDelete forRowAtIndexPath:index];}];
-    action.backgroundColor=[UIColor colorWithRed:.86 green:.12 blue:.17 alpha:1];return @[action];
-}
-- (void)tableView:(UITableView *)t commitEditingStyle:(UITableViewCellEditingStyle)style forRowAtIndexPath:(NSIndexPath *)p{
-    if(style==UITableViewCellEditingStyleDelete&&[self isCue:p]){NSInteger i=[self global:p];id cue=self.cues[i];Confirm(self,@"Delete cue?",@"Remaining cues will be renumbered. If you remove the current cue, the next cue becomes current.",^{NSUInteger at=[self.cues indexOfObjectIdenticalTo:cue];if(at!=NSNotFound){NSDictionary *before=EditSnapshot(self.sheet);NSInteger old=[self.sheet[@"position"] integerValue];[self.cues removeObjectAtIndex:at];self.sheet[@"position"]=@(MIN((NSInteger)self.cues.count,MAX(0,old-(at<(NSUInteger)old?1:0))));RecordEdit(self.sheet,before,@"Delete cue");[[CSStore shared] save];[self refresh];}});}
+- (void)confirmDeleteCue:(id)cue{
+    [self closeOpenSwipe:NO];
+    if(!cue||[self.cues indexOfObjectIdenticalTo:cue]==NSNotFound||self.presentedViewController||self.navigationController.topViewController!=self)return;
+    Confirm(self,@"Delete cue?",@"Remaining cues will be renumbered. If you remove the current cue, the next cue becomes current.",^{
+        NSUInteger at=[self.cues indexOfObjectIdenticalTo:cue];if(at==NSNotFound)return;
+        NSDictionary *before=EditSnapshot(self.sheet);NSInteger old=[self.sheet[@"position"] integerValue];[self.cues removeObjectAtIndex:at];self.sheet[@"position"]=@(MIN((NSInteger)self.cues.count,MAX(0,old-(at<(NSUInteger)old?1:0))));RecordEdit(self.sheet,before,@"Delete cue");[[CSStore shared] save];[self refresh];
+    });
 }
 @end
 
