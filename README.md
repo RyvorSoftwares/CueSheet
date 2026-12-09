@@ -1,3 +1,7 @@
+## Version 1.14.0
+
+Show setup includes a number of acts (default 2 for new shows, inferred from existing scene plans/cues for existing shows). Manage acts & scenes lists all acts, including empty ones; open an act to add scenes without re-entering the act number. Tap an empty act in the cue sheet or use the act detail button to manage that act. Reduction cannot discard existing scenes/cues. Opening the planner from settings saves the act count immediately; other show settings are saved with Save. Act count is undoable and travels as optional actCount in the sync protocol; update the native companion to retain empty acts on the server. Older records infer or preserve existing act count. Schema 7 backs up pre-upgrade data. Empty acts are planning containers, not extra show-mode stops.
+
 ## Version 1.13.0
 
 Unified iPad theme and spacing: shared 16-point margins, 12-point panel gaps, 8-point corners, 48-point form controls, 44-point show controls and equal-width rows of buttons and panels. Consistent neutral surfaces, teal accent, restrained destructive red and light/dark palettes. Forms, list headers, scene picker, search and show mode use shared metrics. Show controls and panels remain separately interactive; cue/scene storage and playback logic unchanged. Layout geometry tests cover iPad portrait/landscape-sized viewports. Physical rendering and compact devices require manual verification.
