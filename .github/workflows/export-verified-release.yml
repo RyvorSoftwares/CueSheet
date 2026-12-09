@@ -1,0 +1,27 @@
+name: Export verified public CueSheet release
+on:
+  push:
+    branches: [publish-recovery-1.11.1-r25]
+permissions:
+  contents: read
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - name: Retrieve and verify published release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          for attempt in $(seq 1 20); do
+            mkdir -p packages companion-dist
+            if gh release download 'v1.11.1+r25' --repo RyvorSoftwares/CueSheet --dir packages --pattern '*.deb' --clobber && gh release download 'v1.11.1+r25' --repo RyvorSoftwares/CueSheet --dir companion-dist --pattern 'CueSheet-Companion.zip' --clobber; then
+              break
+            fi
+            sleep 10
+          done
+          test "$(dpkg-deb -f packages/*.deb Version)" = '1.11.1+r25'
+          python3 scripts/verify_package.py
+          python3 scripts/export_public_package.py
