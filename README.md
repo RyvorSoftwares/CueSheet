@@ -1,3 +1,7 @@
+## Version 1.11.1
+
+Avoid iOS 9 native swipe editing transitions on cue rows. Custom clipped foreground reveals a red Delete button on horizontal drag; vertical scrolling and taps remain separate. No full-swipe automatic deletion. Confirm before removing by cue identity, retain undo and current progress. Edit mode uses explicit reorder-only controls; exit Edit to swipe-delete. Defensive row bounds checks, reset swipes on cell reuse. Retains 1.11 saving and navigation improvements. Physical swipe regression testing still required.
+
 ## Version 1.11.0
 
 - Lightweight per-show progress saves avoid writing the full library on each tap. Full library writes are coalesced for 120 ms and dispatched to a serial writer; undo history snapshots and disk trimming run off the UI thread. Pending writes flush at application lifecycle transitions. An abrupt process kill before the coalesced write may lose the most recent edit. Progress epochs prevent stale position overlays after timeline edits. Existing library and history format remain readable.
