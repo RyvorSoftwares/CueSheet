@@ -1,3 +1,7 @@
+## Version 1.13.0
+
+Unified iPad theme and spacing: shared 16-point margins, 12-point panel gaps, 8-point corners, 48-point form controls, 44-point show controls and equal-width rows of buttons and panels. Consistent neutral surfaces, teal accent, restrained destructive red and light/dark palettes. Forms, list headers, scene picker, search and show mode use shared metrics. Show controls and panels remain separately interactive; cue/scene storage and playback logic unchanged. Layout geometry tests cover iPad portrait/landscape-sized viewports. Physical rendering and compact devices require manual verification.
+
 ## Version 1.12.0
 
 Plan acts/scenes in Sheet settings → Manage acts & scenes, or tap + on an empty show. Scenes exist before cues and remain when their final cue is deleted. Scene identifiers support uppercase ASCII letters and digits (1–16 characters; numeric-only 1–999), naturally sorted within numeric acts. Existing numeric scenes, labels, annotations and cue progress are retained; schema 6 backs up the pre-upgrade library. Add/edit cues via searchable scene picker. Empty scenes can be renamed, renumbered or removed; occupied scenes can be renamed, and cues can move through the editor. Normal list shows empty scenes; drag mode shows nonempty scenes only. Scene edits are undoable. New optional scenePlan field and alphanumeric scene strings require a compatible desktop companion for full sync; older numeric clients cannot accept alphanumeric cues. Physical UI testing pending.
