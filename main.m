@@ -107,7 +107,7 @@ static NSString *PositionName(NSDictionary *sheet,NSInteger index){return [NSStr
 static NSString *PositionKey(NSInteger index){return [NSString stringWithFormat:@"%ld",(long)index];}
 static NSInteger CompareSection(NSDictionary *a,NSDictionary *b){if(Act(a)!=Act(b))return Act(a)<Act(b)?-1:1;return CSSceneCompare([SceneNumber(a) UTF8String],[SceneNumber(b) UTF8String]);}
 static void SortCues(NSMutableArray *cues){[cues sortWithOptions:NSSortStable usingComparator:^NSComparisonResult(id a,id b){return (NSComparisonResult)CompareSection(a,b);}];}
-static NSMutableDictionary *NewSheet(NSString *name){return [@{@"name":name,@"cues":[NSMutableArray array],@"position":@0,@"mySpot":@2,@"showOther":@YES,@"schema":@7,@"syncID":[[NSUUID UUID] UUIDString].lowercaseString,@"positionType":@"",@"quantity":@0,@"showType":@"",@"showYear":@"",@"collapsedActs":@[],@"collapsedScenes":@[],@"sceneNames":@{},@"scenePlan":@[],@"actCount":@2} mutableCopy];}
+static NSMutableDictionary *NewSheet(NSString *name){return [@{@"name":name,@"cues":[NSMutableArray array],@"position":@0,@"mySpot":@2,@"showOther":@YES,@"schema":@7,@"syncID":[[NSUUID UUID] UUIDString].lowercaseString,@"positionType":@"",@"quantity":@0,@"showType":@"",@"showYear":@"",@"collapsedActs":@[],@"collapsedScenes":@[],@"sceneNames":@{},@"scenePlan":@[],@"actCount":@2,@"liveSync":@NO} mutableCopy];}
 static NSMutableDictionary *NormalizedPositions(NSDictionary *cue,NSInteger defaultSpot){
     NSMutableDictionary *positions=[NSMutableDictionary dictionary];
     if([cue[@"positions"] isKindOfClass:[NSDictionary class]]){
@@ -178,6 +178,7 @@ static dispatch_once_t once;
             if([item[@"syncServer"] isKindOfClass:[NSString class]])sheet[@"syncServer"]=item[@"syncServer"];
             if([item[@"syncRevision"] isKindOfClass:[NSNumber class]])sheet[@"syncRevision"]=item[@"syncRevision"];
             if([item[@"syncBaseline"] isKindOfClass:[NSDictionary class]])sheet[@"syncBaseline"]=item[@"syncBaseline"];
+            sheet[@"liveSync"]=@([item[@"liveSync"] boolValue]);
             sheet[@"showType"]=Str(item[@"showType"]);
             sheet[@"showYear"]=Str(item[@"showYear"]);
             if([item[@"createdAt"] isKindOfClass:[NSDate class]])sheet[@"createdAt"]=item[@"createdAt"];
@@ -246,7 +247,7 @@ static void SaveHistory(void){
 static NSString *SheetScope(NSDictionary *sheet){return Str(sheet[@"syncID"]);}
 static NSDictionary *EditSnapshot(NSDictionary *sheet){
     NSMutableDictionary *d=[NSMutableDictionary dictionary];for(NSString *key in @[@"name",@"showYear",@"showType",@"positionType",@"quantity",@"cues",@"sceneNames"])if(sheet[key])d[key]=sheet[key];
-    d[@"scenePlan"]=ScenePlan(sheet);d[@"actCount"]=@(ActCount(sheet));return HistoryCopy(d);
+    d[@"scenePlan"]=ScenePlan(sheet);d[@"actCount"]=@(ActCount(sheet));d[@"liveSync"]=@([sheet[@"liveSync"] boolValue]);return HistoryCopy(d);
 }
 static void PushHistory(NSString *scope,NSDictionary *entry){
     if(!scope.length||!entry)return;NSMutableArray *undo=HistoryStack(scope,NO);[undo addObject:CopyTree(entry,NO)];while(undo.count>HistoryLimit)[undo removeObjectAtIndex:0];[HistoryStack(scope,YES) removeAllObjects];SaveHistory();
@@ -274,7 +275,7 @@ static BOOL RestoreEdit(NSMutableDictionary *sheet,BOOL redo){
             resume=matches==1?found:MIN(p,(NSInteger)next.count);
         }
     }
-    NSDictionary *copy=HistoryCopy(target);for(NSString *key in @[@"name",@"showYear",@"showType",@"positionType",@"quantity",@"cues",@"sceneNames",@"scenePlan",@"actCount"]){if(copy[key])sheet[key]=copy[key];else [sheet removeObjectForKey:key];}
+    NSDictionary *copy=HistoryCopy(target);for(NSString *key in @[@"name",@"showYear",@"showType",@"positionType",@"quantity",@"cues",@"sceneNames",@"scenePlan",@"actCount",@"liveSync"]){if(copy[key])sheet[key]=copy[key];else [sheet removeObjectForKey:key];}
     sheet[@"scenePlan"]=ScenePlan(sheet);sheet[@"actCount"]=@(ActCount(sheet));if(![old isEqual:next]){[sheet removeObjectForKey:@"actBreak"];InvalidateProgressEpoch(sheet);}sheet[@"position"]=@(MAX(0,MIN(resume,(NSInteger)[sheet[@"cues"] count])));sheet[@"mySpot"]=@(SelectedPosition(sheet));
     [HistoryStack(scope,!redo) addObject:entry];[from removeLastObject];SaveProgress(sheet);[[CSStore shared] save];SaveHistory();return YES;
 }
@@ -383,6 +384,7 @@ static NSString *ShowMetadata(NSDictionary *sheet){
 @property(nonatomic,strong) UILabel *hint;
 @property(nonatomic,strong) UILabel *preview;
 @property(nonatomic,strong) UIButton *scenesButton;
+@property(nonatomic,strong) UISwitch *liveSwitch;
 @end
 @implementation CSSetup
 - (void)add:(NSString *)title value:(NSString *)value placeholder:(NSString *)placeholder numeric:(BOOL)numeric {
@@ -401,6 +403,7 @@ static NSString *ShowMetadata(NSDictionary *sheet){
     [self add:@"POSITION TYPE" value:self.creating?@"":PositionType(self.sheet) placeholder:@"e.g. Follow Spot" numeric:NO];
     [self add:@"QUANTITY" value:self.creating?@"":[NSString stringWithFormat:@"%ld",(long)PositionCount(self.sheet)] placeholder:@"Enter quantity (1–24)" numeric:YES];
     [self add:@"NUMBER OF ACTS" value:[NSString stringWithFormat:@"%ld",(long)ActCount(self.sheet)] placeholder:@"e.g. 2" numeric:YES];
+    UILabel *liveLabel=[UILabel new];liveLabel.text=@"LIVE SYNC THIS SHEET";liveLabel.font=[UIFont boldSystemFontOfSize:14];liveLabel.textColor=Muted();[self.scroll addSubview:liveLabel];[self.labels addObject:liveLabel];self.liveSwitch=[UISwitch new];self.liveSwitch.on=[self.sheet[@"liveSync"] boolValue];self.liveSwitch.onTintColor=ActionFill();[self.scroll addSubview:self.liveSwitch];[self.fields addObject:self.liveSwitch];
     self.hint=[UILabel new];self.hint.font=[UIFont systemFontOfSize:15];self.hint.textColor=Muted();self.hint.numberOfLines=0;self.hint.text=self.creating?@"Create the show, then tap an empty act to plan its scenes.": [@"Created: " stringByAppendingString:CreatedLabel(self.sheet)];[self.scroll addSubview:self.hint];
     self.preview=[UILabel new];self.preview.numberOfLines=0;self.preview.font=[UIFont systemFontOfSize:18];self.preview.textColor=Accent();[self.scroll addSubview:self.preview];if(!self.creating){self.scenesButton=[UIButton buttonWithType:UIButtonTypeSystem];[self.scenesButton setTitle:@"Manage acts & scenes  ›" forState:UIControlStateNormal];ThemeButton(self.scenesButton,NO);[self.scenesButton addTarget:self action:@selector(manageScenes) forControlEvents:UIControlEventTouchUpInside];[self.scroll addSubview:self.scenesButton];}[self changed];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(keyboard:) name:UIKeyboardWillChangeFrameNotification object:nil];
@@ -419,7 +422,7 @@ static NSString *ShowMetadata(NSDictionary *sheet){
 - (void)viewDidLayoutSubviews{
     [super viewDidLayoutSubviews];CGFloat w=CSFormContentWidth(self.scroll.bounds.size.width),x=(self.scroll.bounds.size.width-w)/2,y=CSPad;
     self.heading.frame=CGRectMake(x,y,w,40);y+=40+CSGap;
-    for(NSUInteger i=0;i<self.fields.count;i++){UILabel *l=self.labels[i];UITextField *f=self.fields[i];l.frame=CGRectMake(x,y,w,22);y+=22+CSLabelGap;f.frame=CGRectMake(x,y,w,CSFieldHeight);y+=CSFieldHeight+CSPad;}
+    for(NSUInteger i=0;i<self.fields.count;i++){UILabel *l=self.labels[i];UIView *f=self.fields[i];l.frame=CGRectMake(x,y,w,22);y+=22+CSLabelGap;if(f==self.liveSwitch)f.frame=CGRectMake(x,y+(CSFieldHeight-31)/2,51,31);else f.frame=CGRectMake(x,y,w,CSFieldHeight);y+=CSFieldHeight+CSPad;}
     CGFloat h=ceil([self.hint sizeThatFits:CGSizeMake(w,CGFLOAT_MAX)].height);self.hint.frame=CGRectMake(x,y,w,h);y+=h+CSPad;
     if(self.scenesButton){self.scenesButton.frame=CGRectMake(x,y,w,CSFieldHeight);y+=CSFieldHeight+CSPad;}
     h=ceil([self.preview sizeThatFits:CGSizeMake(w,CGFLOAT_MAX)].height);self.preview.frame=CGRectMake(x,y,w,h);y+=h+CSPad;self.scroll.contentSize=CGSizeMake(self.scroll.bounds.size.width,y);
@@ -432,7 +435,7 @@ static NSString *ShowMetadata(NSDictionary *sheet){
     if(!name.length||!positionType.length||![self validNumber:quantity low:1 high:MaxPositions]){Alert(self,@"Check show details",@"Enter a show name, position type and quantity from 1 to 24.");return;}
     if(year.length&&(year.length!=4||![self validNumber:year low:1000 high:9999])){Alert(self,@"Check show year",@"Use a four-digit year or leave it blank.");return;}
     if(![self checkActCount])return;
-    NSDictionary *before=self.creating?nil:EditSnapshot(self.sheet);[self.view endEditing:YES];self.sheet[@"actCount"]=@([[self value:5] integerValue]);self.sheet[@"name"]=name;self.sheet[@"showYear"]=year;self.sheet[@"showType"]=type;self.sheet[@"positionType"]=positionType;self.sheet[@"quantity"]=@([quantity integerValue]);self.sheet[@"mySpot"]=@(self.creating?1:SelectedPosition(self.sheet));if(self.creating)self.sheet[@"createdAt"]=[NSDate date];else{RecordEdit(self.sheet,before,@"Show settings");[[CSStore shared] save];}
+    NSDictionary *before=self.creating?nil:EditSnapshot(self.sheet);[self.view endEditing:YES];self.sheet[@"actCount"]=@([[self value:5] integerValue]);self.sheet[@"liveSync"]=@(self.liveSwitch.on);self.sheet[@"name"]=name;self.sheet[@"showYear"]=year;self.sheet[@"showType"]=type;self.sheet[@"positionType"]=positionType;self.sheet[@"quantity"]=@([quantity integerValue]);self.sheet[@"mySpot"]=@(self.creating?1:SelectedPosition(self.sheet));if(self.creating)self.sheet[@"createdAt"]=[NSDate date];else{RecordEdit(self.sheet,before,@"Show settings");[[CSStore shared] save];}
     void (^done)(void)=self.done;[self.navigationController popViewControllerAnimated:NO];if(done)done();
 }
 @end
@@ -1136,7 +1139,7 @@ static NSDictionary *WireShow(NSDictionary *sheet){
     NSMutableArray *cues=[NSMutableArray array];
     for(NSDictionary *cue in sheet[@"cues"]){[cues addObject:NormalizeCue(cue,2)];}
     NSMutableDictionary *d=[@{@"name":Str(sheet[@"name"]),@"showType":Str(sheet[@"showType"]),@"showYear":Str(sheet[@"showYear"]),@"positionType":PositionType(sheet),@"quantity":@(PositionCount(sheet)),@"cues":cues} mutableCopy];
-    d[@"sceneNames"]=sheet[@"sceneNames"]?:@{};d[@"scenePlan"]=ScenePlan(sheet);d[@"actCount"]=@(ActCount(sheet));
+    d[@"sceneNames"]=sheet[@"sceneNames"]?:@{};d[@"scenePlan"]=ScenePlan(sheet);d[@"actCount"]=@(ActCount(sheet));d[@"liveSync"]=@([sheet[@"liveSync"] boolValue]);
     if([sheet[@"createdAt"] isKindOfClass:[NSDate class]])d[@"createdAt"]=@((long long)[sheet[@"createdAt"] timeIntervalSince1970]);
     return d;
 }
@@ -1155,13 +1158,14 @@ static BOOL ValidWireShow(id value){
         if(!WireInt(c[@"act"],1,999)||!ValidSceneValue(c[@"scene"])||!WireString(c[@"trigger"],8192)||(last&&CompareSection(last,c)>0))return NO;
         NSDictionary *p=c[@"positions"];if(![p isKindOfClass:[NSDictionary class]]||p.count>MaxPositions)return NO;
         for(id key in p){if(!WireString(key,2)||[key integerValue]<1||[key integerValue]>MaxPositions||![key isEqual:PositionKey([key integerValue])])return NO;id v=p[key];if(![v isKindOfClass:[NSDictionary class]]||!WireString(v[@"action"],8192)||!WireString(v[@"notes"],8192))return NO;}last=c;
-    }if(s[@"actCount"]&&(!WireInt(s[@"actCount"],1,999)||[s[@"actCount"] integerValue]<RequiredActs(s)))return NO;return YES;
+    }if(s[@"actCount"]&&(!WireInt(s[@"actCount"],1,999)||[s[@"actCount"] integerValue]<RequiredActs(s)))return NO;if(s[@"liveSync"]&&!WireInt(s[@"liveSync"],0,1))return NO;return YES;
 }
 static BOOL ValidRecord(id r){return [r isKindOfClass:[NSDictionary class]]&&ValidID(r[@"id"])&&WireInt(r[@"revision"],1,INT32_MAX)&&ValidWireShow(r[@"show"]);}
 static NSMutableDictionary *LocalSheet(NSString *identifier){
     for(NSMutableDictionary *s in [CSStore shared].sheets)if([s[@"syncID"] isEqual:identifier])return s;return nil;
 }
-static BOOL DirtySheet(NSDictionary *sheet){NSDictionary *baseline=sheet[@"syncBaseline"];if(![baseline isKindOfClass:[NSDictionary class]])return YES;NSMutableDictionary *canonical=[baseline mutableCopy];if(!canonical[@"sceneNames"])canonical[@"sceneNames"]=@{};canonical[@"scenePlan"]=ScenePlan(canonical);canonical[@"actCount"]=@(ActCount(canonical));return ![canonical isEqual:WireShow(sheet)];}
+static NSDictionary *CanonicalWire(NSDictionary *wire){if(![wire isKindOfClass:[NSDictionary class]])return nil;NSMutableDictionary *canonical=[wire mutableCopy];if(!canonical[@"sceneNames"])canonical[@"sceneNames"]=@{};canonical[@"scenePlan"]=ScenePlan(canonical);canonical[@"actCount"]=@(ActCount(canonical));canonical[@"liveSync"]=@([wire[@"liveSync"] boolValue]);return canonical;}
+static BOOL DirtySheet(NSDictionary *sheet){return ![CanonicalWire(sheet[@"syncBaseline"]) isEqual:WireShow(sheet)];}
 static BOOL LinkedSheet(NSDictionary *sheet,NSString *server){return [sheet[@"syncServer"] isEqual:server]&&[sheet[@"syncRevision"] integerValue]>0;}
 static NSInteger RemoteResumePosition(NSDictionary *local,NSDictionary *record){
     if(!local)return 0;NSArray *old=local[@"cues"],*next=record[@"show"][@"cues"];NSInteger p=MAX(0,MIN([local[@"position"] integerValue],(NSInteger)old.count));
@@ -1175,14 +1179,14 @@ static NSInteger RemoteResumePosition(NSDictionary *local,NSDictionary *record){
     return found;
 }
 static void ApplyRecord(NSDictionary *record,NSString *server,NSMutableDictionary *local,BOOL preserveCopy){
-    NSDictionary *wire=record[@"show"];BOOL existing=local!=nil;NSDictionary *before=existing?EditSnapshot(local):nil;NSInteger resume=RemoteResumePosition(local,record);
+    NSDictionary *wire=record[@"show"];BOOL existing=local!=nil;NSDictionary *before=existing?EditSnapshot(local):nil;NSInteger resume=RemoteResumePosition(local,record);if(existing&&resume<0)resume=MIN([local[@"position"] integerValue],(NSInteger)[wire[@"cues"] count]);
     if(preserveCopy&&existing){NSMutableDictionary *copy=[local mutableCopy];copy[@"name"]=[Str(local[@"name"]) stringByAppendingString:@" (local copy)"];copy[@"syncID"]=[[NSUUID UUID] UUIDString].lowercaseString;InvalidateProgressEpoch(copy);[copy removeObjectForKey:@"syncServer"];[copy removeObjectForKey:@"syncRevision"];[copy removeObjectForKey:@"syncBaseline"];
         NSMutableArray *cues=[NSMutableArray array];for(NSDictionary *c in local[@"cues"])[cues addObject:NormalizeCue(c,2)];copy[@"cues"]=cues;[[CSStore shared].sheets addObject:copy];}
     if(!local)local=NewSheet(wire[@"name"]);
     for(NSString *key in @[@"name",@"showType",@"showYear",@"positionType",@"quantity"])local[key]=wire[key];
     if(wire[@"sceneNames"])local[@"sceneNames"]=[wire[@"sceneNames"] mutableCopy];
     if(wire[@"createdAt"])local[@"createdAt"]=[NSDate dateWithTimeIntervalSince1970:[wire[@"createdAt"] doubleValue]];else [local removeObjectForKey:@"createdAt"];
-    NSMutableArray *cues=[NSMutableArray array];for(NSDictionary *c in wire[@"cues"])[cues addObject:NormalizeCue(c,2)];local[@"cues"]=cues;if(wire[@"scenePlan"])local[@"scenePlan"]=wire[@"scenePlan"];local[@"scenePlan"]=ScenePlan(local);if(wire[@"actCount"])local[@"actCount"]=wire[@"actCount"];else if(!existing)local[@"actCount"]=@(RequiredActs(local));local[@"actCount"]=@(ActCount(local));
+    NSMutableArray *cues=[NSMutableArray array];for(NSDictionary *c in wire[@"cues"])[cues addObject:NormalizeCue(c,2)];local[@"cues"]=cues;if(wire[@"scenePlan"])local[@"scenePlan"]=wire[@"scenePlan"];local[@"scenePlan"]=ScenePlan(local);if(wire[@"actCount"])local[@"actCount"]=wire[@"actCount"];else if(!existing)local[@"actCount"]=@(RequiredActs(local));local[@"actCount"]=@(ActCount(local));if(wire[@"liveSync"])local[@"liveSync"]=@([wire[@"liveSync"] boolValue]);
     local[@"syncID"]=record[@"id"];local[@"syncServer"]=server;local[@"syncRevision"]=record[@"revision"];local[@"syncBaseline"]=wire;local[@"mySpot"]=@(SelectedPosition(local));
     // Retain a verified current cue; manual downloads can explicitly reset ambiguous progress.
     if(existing&&![before[@"cues"] isEqual:local[@"cues"]]){[local removeObjectForKey:@"actBreak"];InvalidateProgressEpoch(local);}local[@"position"]=@(MAX(0,resume));
@@ -1203,7 +1207,7 @@ static NSURL *CompanionURL(NSString *address){
 }
 static NSString *PairAddress(void){return [[NSUserDefaults standardUserDefaults] stringForKey:@"CueSheet.Companion.address"]?:@"";}
 static NSString *PairToken(void){return [[NSUserDefaults standardUserDefaults] stringForKey:@"CueSheet.Companion.token"]?:@"";}
-static BOOL PairAuto(void){return [[NSUserDefaults standardUserDefaults] boolForKey:@"CueSheet.Companion.auto"];}
+
 @interface CSNoRedirect : NSObject <NSURLSessionTaskDelegate>
 @end
 @implementation CSNoRedirect
@@ -1221,7 +1225,7 @@ static void CompanionRequest(NSString *method,NSDictionary *body,void (^done)(NS
         NSString *failure=nil;NSDictionary *result=nil;NSInteger status=[(NSHTTPURLResponse *)response statusCode];
         if(error)failure=@"Cannot reach the companion. Check Wi-Fi, the laptop address and firewall.";
         else if(status==401||status==403)failure=@"Pairing key rejected.";
-        else if(status==409)failure=@"The laptop has a newer version. Download it or keep a local copy before publishing again.";
+        else if(status==409)failure=@"Shared revision changed or the linked show is missing. Local edits retained; try Sync now again.";
         else if(status!=200||data.length>8*1024*1024)failure=@"Companion returned an invalid response.";
         else{ id json=[NSJSONSerialization JSONObjectWithData:data options:0 error:nil];if([json isKindOfClass:[NSDictionary class]]&&ValidID(json[@"serverId"]))result=json;else failure=@"Invalid companion data."; }
         [session finishTasksAndInvalidate];dispatch_async(dispatch_get_main_queue(),^{done(result,failure);});
@@ -1279,11 +1283,132 @@ static NSDictionary *DecodePairing(NSString *input){
 }
 @end
 
+// Protocol 2 coordinator: one in-flight request, no mutation during a cue form or performance.
+// All content mutations happen on the main queue and only on safe list screens.
+static NSArray *SyncRecords;
+static NSString *SyncServer,*SyncMessage;
+static BOOL SyncBusy;
+static NSMutableDictionary *SyncBlocked;
+static NSString * const SyncNotice=@"CueSheet.SyncChanged";
+static UIViewController *SyncScreen(void){
+    if([UIApplication sharedApplication].applicationState!=UIApplicationStateActive)return nil;
+    UIViewController *root=[UIApplication sharedApplication].keyWindow.rootViewController;
+    if(![root isKindOfClass:[UINavigationController class]]||root.presentedViewController)return nil;
+    UIViewController *v=((UINavigationController *)root).topViewController;if(v.presentedViewController||v.isBeingDismissed||v.isMovingFromParentViewController)return nil;
+    if([v isKindOfClass:[CSCues class]]){CSCues *c=(CSCues *)v;if(c.reordering||c.openSwipe)return nil;return v;}
+    if([v isKindOfClass:NSClassFromString(@"CSLibrary")]||[v isKindOfClass:NSClassFromString(@"CSCompanion")]){if([v isKindOfClass:[UITableViewController class]]&&((UITableViewController *)v).isEditing)return nil;return v;}
+    return nil;
+}
+static void SyncChanged(BOOL content){
+    [[NSNotificationCenter defaultCenter] postNotificationName:SyncNotice object:nil];
+    UIViewController *v=SyncScreen();if(content&&[v respondsToSelector:@selector(refresh)])[(id)v refresh];
+}
+static NSDictionary *SyncRemote(NSString *identifier){for(NSDictionary *r in SyncRecords)if([r[@"id"] isEqual:identifier])return r;return nil;}
+static NSArray *SyncIDs(void){
+    NSMutableOrderedSet *ids=[NSMutableOrderedSet orderedSet];for(NSDictionary *s in [CSStore shared].sheets)if(s[@"syncID"])[ids addObject:s[@"syncID"]];for(NSDictionary *r in SyncRecords)if(r[@"id"])[ids addObject:r[@"id"]];return ids.array;
+}
+static NSString *ConflictText(id value){
+    if(!value||value==[NSNull null])return @"Deleted / not present";
+    if([value isKindOfClass:[NSString class]])return value;
+    if([value isKindOfClass:[NSDictionary class]]&&[value[@"cues"] isKindOfClass:[NSArray class]]){
+        NSMutableString *out=[NSMutableString string];NSString *name=Str(value[@"name"]);if(name.length)[out appendFormat:@"%@\n\n",name];
+        NSUInteger i=0;for(NSDictionary *cue in value[@"cues"]){[out appendFormat:@"Cue %lu · %@\n%@\n",(unsigned long)++i,SectionName(cue),Str(cue[@"trigger"])];NSDictionary *positions=cue[@"positions"];for(NSString *key in [[positions allKeys] sortedArrayUsingSelector:@selector(compare:)]){NSDictionary *p=positions[key];[out appendFormat:@"Position %@: %@\n%@\n",key,Str(p[@"action"]),Str(p[@"notes"])];}[out appendString:@"\n"];}if(!i)[out appendString:@"No cues.\n"];
+        // Include full structured content so names, plan and metadata differences are visible.
+        NSData *json=[NSJSONSerialization dataWithJSONObject:value options:NSJSONWritingPrettyPrinted error:nil];NSString *details=json?[[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding]:@"";[out appendFormat:@"\nDetails\n%@",details?:@""];return out;
+    }
+    if([NSJSONSerialization isValidJSONObject:value]){NSData *data=[NSJSONSerialization dataWithJSONObject:value options:NSJSONWritingPrettyPrinted error:nil];if(data)return [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];}
+    return [value description];
+}
+@interface CSSyncReview : UIViewController
+@property(nonatomic,strong) NSArray *conflicts;
+@property(nonatomic,strong) NSMutableDictionary *choices;
+@property(nonatomic,assign) NSUInteger index;
+@property(nonatomic,strong) UILabel *heading,*localLabel,*remoteLabel;
+@property(nonatomic,strong) UITextView *localText,*remoteText;
+@property(nonatomic,strong) UIButton *localButton,*remoteButton;
+@property(nonatomic,copy) void (^finished)(NSDictionary *);
+@end
+@implementation CSSyncReview
+- (UILabel *)label:(NSString *)text{UILabel *l=[UILabel new];l.text=text;l.textColor=Ink();l.font=[UIFont boldSystemFontOfSize:16];l.numberOfLines=2;[self.view addSubview:l];return l;}
+- (UITextView *)textPanel{UITextView *v=[UITextView new];ThemeNotes(v);v.editable=NO;v.font=[UIFont systemFontOfSize:15];[self.view addSubview:v];return v;}
+- (UIButton *)button:(NSString *)title action:(SEL)sel{UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];[b setTitle:title forState:UIControlStateNormal];ThemeButton(b,YES);[b addTarget:self action:sel forControlEvents:UIControlEventTouchUpInside];[self.view addSubview:b];return b;}
+- (void)viewDidLoad{[super viewDidLoad];self.title=@"Resolve sync conflicts";self.view.backgroundColor=Canvas();self.choices=[NSMutableDictionary dictionary];self.navigationItem.leftBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:@"Later" style:UIBarButtonItemStylePlain target:self action:@selector(cancel)];self.heading=[self label:@""];self.localLabel=[self label:@"IPAD VERSION"];self.remoteLabel=[self label:@"COMPANION VERSION"];self.localText=[self textPanel];self.remoteText=[self textPanel];self.localButton=[self button:@"Keep iPad" action:@selector(keepLocal)];self.remoteButton=[self button:@"Keep companion" action:@selector(keepRemote)];[self render];}
+- (void)viewDidLayoutSubviews{[super viewDidLayoutSubviews];CGFloat w=self.view.bounds.size.width,h=self.view.bounds.size.height,top=self.topLayoutGuide.length+CSPad,bottom=self.bottomLayoutGuide.length+CSPad,width=MAX(1,w-2*CSPad),cw=CSColumn(width,2,CSGap),y=top+64,buttonY=h-bottom-CSControlHeight,th=MAX(1,buttonY-y-24-CSGap);self.heading.frame=CGRectMake(CSPad,top,width,56);self.localLabel.frame=CGRectMake(CSPad,y,cw,24);self.remoteLabel.frame=CGRectMake(CSPad+cw+CSGap,y,cw,24);self.localText.frame=CGRectMake(CSPad,y+24,cw,th);self.remoteText.frame=CGRectMake(CSPad+cw+CSGap,y+24,cw,th);self.localButton.frame=CGRectMake(CSPad,buttonY,cw,CSControlHeight);self.remoteButton.frame=CGRectMake(CSPad+cw+CSGap,buttonY,cw,CSControlHeight);}
+- (void)render{NSDictionary *c=self.conflicts[self.index];self.heading.text=[NSString stringWithFormat:@"%@\nConflict %lu of %lu · Other edits will merge",c[@"title"],(unsigned long)self.index+1,(unsigned long)self.conflicts.count];self.localText.text=ConflictText(c[@"local"]);self.remoteText.text=ConflictText(c[@"remote"]);[self.localText setContentOffset:CGPointZero animated:NO];[self.remoteText setContentOffset:CGPointZero animated:NO];}
+- (void)finish:(NSDictionary *)choices{void (^done)(NSDictionary *)=self.finished;[self dismissViewControllerAnimated:YES completion:^{if(done)done(choices);}];}
+- (void)cancel{[self finish:nil];}
+- (void)choose:(NSString *)side{self.choices[self.conflicts[self.index][@"key"]]=side;if(++self.index==self.conflicts.count)[self finish:[self.choices copy]];else [self render];}
+- (void)keepLocal{[self choose:@"local"];}
+- (void)keepRemote{[self choose:@"remote"];}
+@end
+static void SyncComplete(NSString *message,BOOL changed){SyncBusy=NO;SyncMessage=message;SyncChanged(changed);}
+static void SyncSend(NSString *identifier,NSDictionary *remote,NSDictionary *sent,NSDictionary *base,NSDictionary *choices);
+static void SyncSend(NSString *identifier,NSDictionary *remote,NSDictionary *sent,NSDictionary *base,NSDictionary *choices){
+    NSString *server=[SyncServer copy],*address=PairAddress(),*token=PairToken();NSMutableDictionary *request=[@{@"merge":@YES,@"id":identifier,@"expectedRevision":remote[@"revision"]?:@0,@"show":sent,@"serverId":server,@"choices":choices?:@{}} mutableCopy];if(base)request[@"base"]=base;
+    SyncBusy=YES;SyncMessage=@"Synchronising…";SyncChanged(NO);
+    CompanionRequest(@"POST",request,^(NSDictionary *response,NSString *error){
+        if(![address isEqual:PairAddress()]||![token isEqual:PairToken()]){SyncComplete(@"Connection changed · local edits retained",NO);return;}
+        NSDictionary *record=response[@"record"];if(error||!ValidRecord(record)||![response[@"serverId"] isEqual:server]||![record[@"id"] isEqual:identifier]){SyncComplete(error?:@"Invalid sync response",NO);return;}
+        NSMutableArray *records=[SyncRecords mutableCopy]?:[NSMutableArray array];NSUInteger at=[records indexOfObjectPassingTest:^BOOL(id r,NSUInteger idx,BOOL *stop){return [r[@"id"] isEqual:identifier];}];if(at==NSNotFound)[records addObject:record];else records[at]=record;SyncRecords=records;
+        NSMutableDictionary *sheet=LocalSheet(identifier);if(!sheet){SyncComplete(@"Local show removed while syncing",NO);return;}
+        NSArray *conflicts=response[@"conflicts"];
+        if([conflicts isKindOfClass:[NSArray class]]&&conflicts.count){
+            for(id c in conflicts){if(![c isKindOfClass:[NSDictionary class]]||!WireString(c[@"key"],128)||!WireString(c[@"title"],512)){SyncComplete(@"Invalid conflict details",NO);return;}}
+            if(!SyncBlocked)SyncBlocked=[NSMutableDictionary dictionary];SyncBlocked[identifier]=@{@"revision":record[@"revision"],@"show":sent};
+            UIViewController *screen=SyncScreen();if(!screen||![WireShow(sheet) isEqual:sent]){SyncComplete(@"Conflict · open Sync to review",NO);return;}
+            CSSyncReview *review=[CSSyncReview new];review.conflicts=conflicts;review.finished=^(NSDictionary *selected){if(!selected){SyncComplete(@"Conflict awaiting review",NO);return;}NSMutableDictionary *current=LocalSheet(identifier);if(!current||![WireShow(current) isEqual:sent]||![server isEqual:SyncServer]||![address isEqual:PairAddress()]||![token isEqual:PairToken()]){SyncComplete(@"Local edits or connection changed · sync again",NO);return;}SyncSend(identifier,record,sent,base,selected);};UINavigationController *nav=[[UINavigationController alloc] initWithRootViewController:review];nav.modalPresentationStyle=UIModalPresentationFormSheet;ApplyChrome(nav);[screen presentViewController:nav animated:YES completion:nil];return;
+        }
+        [SyncBlocked removeObjectForKey:identifier];
+        NSDictionary *current=WireShow(sheet),*received=CanonicalWire(record[@"show"]);BOOL unchanged=[current isEqual:sent];
+        if([received isEqual:current]){MarkPublished(sheet,record,server);SyncComplete(@"Up to date",YES);return;}
+        if(unchanged&&SyncScreen()){ApplyRecord(record,server,sheet,NO);SyncComplete(@"Merged and synced",YES);return;}
+        // The outgoing snapshot was committed, but new local work or an editor is active.
+        // Keep the outgoing snapshot as the merge ancestor; don't replace the current local show.
+        sheet[@"syncServer"]=server;sheet[@"syncRevision"]=record[@"revision"];sheet[@"syncBaseline"]=sent;[[CSStore shared] save];SyncComplete(@"Remote changes pending · local edits retained",NO);
+    });
+}
+static BOOL SyncEligible(NSString *identifier,BOOL manual){
+    NSDictionary *remote=SyncRemote(identifier);NSMutableDictionary *local=LocalSheet(identifier);
+    if(local&&local[@"syncServer"]&&![local[@"syncServer"] isEqual:SyncServer])return NO;
+    if(!manual){
+        if(![local[@"liveSync"] boolValue]&&![remote[@"show"][@"liveSync"] boolValue]&&![local[@"syncBaseline"][@"liveSync"] boolValue])return NO;
+        NSDictionary *blocked=SyncBlocked[identifier];if(blocked&&[blocked[@"revision"] isEqual:remote[@"revision"]]&&[blocked[@"show"] isEqual:WireShow(local)])return NO;
+        if(local&&remote&&LinkedSheet(local,SyncServer)&&[local[@"syncRevision"] isEqual:remote[@"revision"]]&&[WireShow(local) isEqual:CanonicalWire(remote[@"show"])])return NO;
+    }
+    return local||remote;
+}
+static void SyncOne(NSString *identifier,BOOL manual){
+    if(!SyncEligible(identifier,manual)){SyncComplete(@"Nothing to sync or show linked to another companion",NO);return;}
+    NSDictionary *remote=SyncRemote(identifier);NSMutableDictionary *local=LocalSheet(identifier);
+    if(!local){ApplyRecord(remote,SyncServer,nil,NO);SyncComplete(@"Show downloaded",YES);return;}
+    NSDictionary *sent=CopyTree(WireShow(local),NO);if(!ValidWireShow(sent)){SyncComplete(@"Complete valid show settings before syncing",NO);return;}
+    NSDictionary *base=LinkedSheet(local,SyncServer)?CanonicalWire(local[@"syncBaseline"]):nil;
+    if(remote&&[sent isEqual:CanonicalWire(remote[@"show"])]){MarkPublished(local,remote,SyncServer);SyncComplete(@"Up to date",YES);return;}
+    if(!remote&&base){SyncComplete(@"Linked show missing on companion · local copy retained",NO);return;}
+    SyncSend(identifier,remote,sent,base,nil);
+}
+static NSUInteger SyncCursor;
+static void SyncRefresh(NSString *manualID,BOOL automatic){
+    if(SyncBusy||!SyncScreen()||!PairToken().length)return;
+    SyncBusy=YES;NSString *address=PairAddress(),*token=PairToken();if(!automatic){SyncMessage=@"Connecting…";SyncChanged(NO);}
+    CompanionRequest(@"GET",nil,^(NSDictionary *response,NSString *error){
+        if(![address isEqual:PairAddress()]||![token isEqual:PairToken()]){SyncComplete(@"Connection changed",NO);return;}
+        NSArray *records=ValidatedRecords(response);
+        if(error||!records){SyncComplete(error?:@"Invalid show library",NO);return;}
+        if([response[@"syncProtocol"] integerValue]!=2){SyncComplete(@"Update the native companion to v1.16 or later for two-way sync.",NO);return;}
+        SyncServer=response[@"serverId"];SyncRecords=records;
+        if(!SyncScreen()){SyncComplete(@"Sync paused while editing or performing",NO);return;}
+        if(manualID){SyncOne(manualID,YES);return;}
+        if(automatic){NSArray *ids=SyncIDs();for(NSUInteger i=0;i<ids.count;i++){NSUInteger at=(SyncCursor+i)%ids.count;NSString *identifier=ids[at];if(SyncEligible(identifier,NO)){SyncCursor=at+1;SyncOne(identifier,NO);return;}}}
+        SyncComplete(@"Connected · select a show to sync or enable live sync",NO);
+    });
+}
+
 @interface CSCompanion : CSThemedTable
 @property(nonatomic,strong) NSArray *remote;
 @property(nonatomic,strong) NSString *server;
 @property(nonatomic,assign) BOOL busy;
-@property(nonatomic,strong) UISwitch *autoSwitch;
+@property(nonatomic,strong) NSArray *ids;
 @property(nonatomic,strong) UILabel *status;
 @end
 @implementation CSCompanion
@@ -1291,13 +1416,15 @@ static NSDictionary *DecodePairing(NSString *input){
     [super viewDidLoad];self.title=@"Laptop companion";self.remote=@[];self.tableView.rowHeight=CSRowHeight;
     self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:@"Refresh" style:UIBarButtonItemStylePlain target:self action:@selector(fetch)];
     UIView *header=[[UIView alloc] initWithFrame:CGRectMake(0,0,self.tableView.bounds.size.width,100)];
-    self.status=[[UILabel alloc] initWithFrame:CGRectMake(CSPad,CSGap,header.bounds.size.width-2*CSPad,84)];self.status.autoresizingMask=UIViewAutoresizingFlexibleWidth;self.status.numberOfLines=0;self.status.font=[UIFont systemFontOfSize:15];self.status.textColor=Muted();self.status.text=@"Scan the laptop QR code or enter its pairing code. Tap a laptop show to download; tap an iPad show to publish. Auto-refresh runs only in the library.";[header addSubview:self.status];self.tableView.tableHeaderView=header;
-    if(PairToken().length&&CompanionURL(PairAddress()))[self fetch];
+    self.status=[[UILabel alloc] initWithFrame:CGRectMake(CSPad,CSGap,header.bounds.size.width-2*CSPad,84)];self.status.autoresizingMask=UIViewAutoresizingFlexibleWidth;self.status.numberOfLines=0;self.status.font=[UIFont systemFontOfSize:15];self.status.textColor=Muted();self.status.text=@"Pair the companion, then select a sheet to sync both ways. Enable live sync individually.";[header addSubview:self.status];self.tableView.tableHeaderView=header;
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(syncNotice:) name:SyncNotice object:nil];[self syncNotice:nil];
 }
-- (void)viewWillAppear:(BOOL)animated{[super viewWillAppear:animated];[self.navigationController setToolbarHidden:YES animated:animated];}
+- (void)viewWillAppear:(BOOL)animated{[super viewWillAppear:animated];[self.navigationController setToolbarHidden:YES animated:animated];[self syncNotice:nil];}
+- (void)viewDidAppear:(BOOL)animated{[super viewDidAppear:animated];[self fetch];}
+- (void)dealloc{[[NSNotificationCenter defaultCenter] removeObserver:self];}
 - (void)connectAddress:(NSString *)address key:(NSString *)key{
     if(!CompanionURL(address)||key.length<16||key.length>128){self.status.text=@"Invalid pairing details.";return;}
-    NSUserDefaults *d=[NSUserDefaults standardUserDefaults];[d setObject:address forKey:@"CueSheet.Companion.address"];[d setObject:key forKey:@"CueSheet.Companion.token"];self.remote=@[];self.server=nil;[self fetch];
+    NSUserDefaults *d=[NSUserDefaults standardUserDefaults];[d setObject:address forKey:@"CueSheet.Companion.address"];[d setObject:key forKey:@"CueSheet.Companion.token"];SyncRecords=@[];SyncServer=nil;[SyncBlocked removeAllObjects];[self fetch];
 }
 - (void)acceptCode:(NSString *)code{NSDictionary *p=DecodePairing(code);if(!p){Alert(self,@"Invalid pairing code",@"Copy the entire CS1- code from the laptop, or scan its QR.");return;}[self connectAddress:p[@"address"] key:p[@"key"]];}
 - (void)scanPair{
@@ -1326,44 +1453,27 @@ static NSDictionary *DecodePairing(NSString *input){
         NSString *address=Clean(a.textFields[0].text),*key=Clean(a.textFields[1].text);[self connectAddress:address key:key];
     }]];[self presentViewController:a animated:YES completion:nil];
 }
-- (void)fetch{
-    if(self.busy)return;self.busy=YES;self.status.text=@"Connecting…";
-    CompanionRequest(@"GET",nil,^(NSDictionary *r,NSString *error){self.busy=NO;NSArray *records=ValidatedRecords(r);
-        if(error||!records){self.status.text=error?:@"Invalid show library.";self.remote=@[];self.server=nil;[self.tableView reloadData];return;}
-        self.server=r[@"serverId"];self.remote=records;self.status.text=[NSString stringWithFormat:@"Connected · %lu laptop shows. Tap a show to download or publish.",(unsigned long)records.count];[self.tableView reloadData];
-    });
-}
-- (void)changeAuto:(UISwitch *)sw{[[NSUserDefaults standardUserDefaults] setBool:sw.on forKey:@"CueSheet.Companion.auto"];}
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)t{return 3;}
-- (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)section{return @[@"Connection",@"Laptop → iPad",@"iPad → laptop"][section];}
-- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)section{return section==0?2:section==1?self.remote.count:[CSStore shared].sheets.count;}
+- (void)fetch{SyncRefresh(nil,NO);}
+- (void)syncNotice:(NSNotification *)notice{self.ids=SyncIDs();self.status.text=SyncMessage?:@"Pair the companion and select a sheet.";if(self.isViewLoaded)[self.tableView reloadData];}
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)t{return 2;}
+- (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)section{return section?@"Cue sheets · two-way sync":@"Connection";}
+- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)section{return section?self.ids.count:1;}
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)p{
-    UITableViewCell *c=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];c.textLabel.font=[UIFont boldSystemFontOfSize:18];c.detailTextLabel.numberOfLines=2;
-    if(p.section==0){if(p.row==0){c.textLabel.text=@"Pair / change laptop";c.detailTextLabel.text=PairAddress().length?PairAddress():@"Not connected";c.accessoryType=UITableViewCellAccessoryDisclosureIndicator;}else{c.textLabel.text=@"Auto-refresh linked shows";c.detailTextLabel.text=@"Library only · never during show mode";self.autoSwitch=[UISwitch new];self.autoSwitch.on=PairAuto();[self.autoSwitch addTarget:self action:@selector(changeAuto:) forControlEvents:UIControlEventValueChanged];c.accessoryView=self.autoSwitch;}return c;}
-    if(p.section==1){NSDictionary *r=self.remote[p.row],*s=r[@"show"];c.textLabel.text=s[@"name"];NSMutableDictionary *local=LocalSheet(r[@"id"]);NSString *state=!local?@"Download new show":!LinkedSheet(local,self.server)?@"Different link":DirtySheet(local)?@"Local edits":([local[@"syncRevision"] integerValue]==[r[@"revision"] integerValue]?@"Up to date":@"Update available");c.detailTextLabel.text=[NSString stringWithFormat:@"Revision %@ · %@ · %lu cues",r[@"revision"],state,(unsigned long)[s[@"cues"] count]];}
-    else{NSDictionary *s=[CSStore shared].sheets[p.row];c.textLabel.text=s[@"name"];c.detailTextLabel.text=LinkedSheet(s,self.server)?(DirtySheet(s)?@"Local changes · publish":@"Linked · up to date"):@"Publish a copy to laptop";}
-    c.accessoryType=UITableViewCellAccessoryDisclosureIndicator;return c;
+    UITableViewCell *c=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];c.detailTextLabel.numberOfLines=2;c.accessoryType=UITableViewCellAccessoryDisclosureIndicator;
+    if(p.section==0){c.textLabel.text=@"Pair / change companion";c.detailTextLabel.text=PairAddress().length?PairAddress():@"Not connected";return c;}
+    NSString *identifier=self.ids[p.row];NSDictionary *remote=SyncRemote(identifier),*local=LocalSheet(identifier),*show=local?:remote[@"show"];
+    BOOL live=[show[@"liveSync"] boolValue];NSString *state=!local?@"Companion only":!remote?@"iPad only":local[@"syncServer"]&&![local[@"syncServer"] isEqual:SyncServer]?@"Linked elsewhere":SyncBlocked[identifier]?@"Conflict — review":DirtySheet(local)?@"Local edits":![local[@"syncRevision"] isEqual:remote[@"revision"]]?@"Update available":@"Up to date";
+    c.textLabel.text=Str(show[@"name"]);c.detailTextLabel.text=[NSString stringWithFormat:@"%@ · %@ · %@",live?@"Live sync":@"Manual sync",state,remote?[NSString stringWithFormat:@"Revision %@",remote[@"revision"]]:@"Not shared"];return c;
 }
 - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)p{
-    [t deselectRowAtIndexPath:p animated:YES];if(self.busy)return;
-    if(p.section==0){if(p.row==0)[self pair];return;}if(!self.server){Alert(self,@"Connect first",@"Pair or refresh the laptop connection.");return;}
-    if(p.section==1){NSDictionary *r=self.remote[p.row];NSMutableDictionary *local=LocalSheet(r[@"id"]);NSString *server=self.server;
-        if(!local){ApplyRecord(r,server,nil,NO);[self fetch];return;}
-        if(LinkedSheet(local,server)&&[local[@"syncRevision"] integerValue]==[r[@"revision"] integerValue]&&!DirtySheet(local)){Alert(self,@"Up to date",@"This show is already on the iPad.");return;}
-        BOOL preserve=DirtySheet(local)||!LinkedSheet(local,server);
-        Confirm(self,@"Download laptop revision?",preserve?@"Your current iPad version will be kept as a separate local copy. The linked version will be replaced. Progress is retained if the current cue can be matched; otherwise it returns to Cue 1.":@"The laptop version will replace this linked show. Progress is retained if the current cue can be matched; otherwise it returns to Cue 1.",^{ApplyRecord(r,server,local,preserve);[self fetch];});
-    }else{
-        NSMutableDictionary *sheet=[CSStore shared].sheets[p.row];NSString *server=self.server;
-        BOOL linked=LinkedSheet(sheet,server);NSString *identifier=sheet[@"syncID"];if(sheet[@"syncServer"]&&!linked){Alert(self,@"Linked to another laptop",@"Download or publish using the original companion. To move to another laptop, use a new local copy.");return;}
-        NSDictionary *wire=WireShow(sheet);if(!ValidWireShow(wire)){Alert(self,@"Show too large or invalid",@"Check show name, position type and cue text lengths.");return;}
-        NSInteger expected=linked?[sheet[@"syncRevision"] integerValue]:0;
-        Confirm(self,@"Publish to laptop?",@"This sends your current iPad cue sheet to the companion. A newer laptop revision will not be overwritten.",^{
-            self.busy=YES;self.status.text=@"Publishing…";
-            CompanionRequest(@"POST",@{@"id":identifier,@"expectedRevision":@(expected),@"show":wire,@"serverId":server},^(NSDictionary *r,NSString *error){self.busy=NO;if(error||!ValidRecord(r[@"record"])||![r[@"serverId"] isEqual:server]||![r[@"record"][@"id"] isEqual:identifier]){self.status.text=error?:@"Invalid publish response.";return;}
-                MarkPublished(sheet,r[@"record"],server);[self fetch];
-            });
-        });
-    }
+    [t deselectRowAtIndexPath:p animated:YES];if(SyncBusy)return;if(!p.section){[self pair];return;}
+    NSString *identifier=self.ids[p.row];NSDictionary *remote=SyncRemote(identifier);NSMutableDictionary *local=LocalSheet(identifier);BOOL live=[(local?:remote[@"show"])[@"liveSync"] boolValue];
+    UIAlertController *a=[UIAlertController alertControllerWithTitle:Str((local?:remote[@"show"])[@"name"]) message:[NSString stringWithFormat:@"Sheet ID: %@\nSync now reconciles both versions.",identifier] preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"Sync now" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.35*NSEC_PER_SEC)),dispatch_get_main_queue(),^{SyncRefresh(identifier,NO);});}]];
+    [a addAction:[UIAlertAction actionWithTitle:live?@"Disable live sync":@"Enable live sync" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){
+        NSMutableDictionary *sheet=LocalSheet(identifier);NSDictionary *record=SyncRemote(identifier);if(!sheet&&record&&SyncServer){ApplyRecord(record,SyncServer,nil,NO);sheet=LocalSheet(identifier);}if(!sheet)return;NSDictionary *before=EditSnapshot(sheet);sheet[@"liveSync"]=@(!live);RecordEdit(sheet,before,@"Live sync setting");[[CSStore shared] save];[self syncNotice:nil];dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.35*NSEC_PER_SEC)),dispatch_get_main_queue(),^{SyncRefresh(identifier,NO);});
+    }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];[self presentViewController:a animated:YES completion:nil];
 }
 @end
 
@@ -1391,19 +1501,9 @@ static NSDictionary *DecodePairing(NSString *input){
     NSUserDefaults *d=[NSUserDefaults standardUserDefaults];self.sortMode=[d integerForKey:@"CueSheet.Library.sort"];self.yearFilter=[d stringForKey:@"CueSheet.Library.year"]?:@"";self.typeFilter=[d stringForKey:@"CueSheet.Library.type"]?:@"";self.dateFilter=[d integerForKey:@"CueSheet.Library.date"];
 }
 - (void)viewWillAppear:(BOOL)animated{[super viewWillAppear:animated];[self.navigationController setToolbarHidden:NO animated:animated];[self refresh];}
-- (void)viewDidAppear:(BOOL)animated{[super viewDidAppear:animated];if(PairAuto()&&PairToken().length){[self.syncTimer invalidate];self.syncTimer=[NSTimer scheduledTimerWithTimeInterval:8 target:self selector:@selector(autoRefresh) userInfo:nil repeats:YES];[self autoRefresh];}}
-- (void)viewWillDisappear:(BOOL)animated{[super viewWillDisappear:animated];[self.syncTimer invalidate];self.syncTimer=nil;}
+- (void)viewDidAppear:(BOOL)animated{[super viewDidAppear:animated];SyncRefresh(nil,YES);}
+
 - (void)companion{[self.search resignFirstResponder];CSCompanion *vc=[[CSCompanion alloc] initWithStyle:UITableViewStyleGrouped];[self.navigationController pushViewController:vc animated:YES];}
-- (void)autoRefresh{
-    if(self.syncing||self.isEditing||self.presentedViewController||self.navigationController.topViewController!=self||[UIApplication sharedApplication].applicationState!=UIApplicationStateActive)return;
-    self.syncing=YES;__weak CSLibrary *weakSelf=self;
-    CompanionRequest(@"GET",nil,^(NSDictionary *r,NSString *error){CSLibrary *v=weakSelf;if(!v)return;v.syncing=NO;
-        if(error||!PairAuto()||v.isEditing||v.presentedViewController||v.navigationController.topViewController!=v||[UIApplication sharedApplication].applicationState!=UIApplicationStateActive)return;
-        NSArray *records=ValidatedRecords(r);if(!records)return;BOOL changed=NO;
-        for(NSDictionary *record in records){NSMutableDictionary *local=LocalSheet(record[@"id"]);if(!local||!LinkedSheet(local,r[@"serverId"])||DirtySheet(local)||[record[@"revision"] integerValue]<=[local[@"syncRevision"] integerValue]||RemoteResumePosition(local,record)<0)continue;ApplyRecord(record,r[@"serverId"],local,NO);changed=YES;}
-        if(changed)[v refresh];
-    });
-}
 - (void)saveFilters{NSUserDefaults *d=[NSUserDefaults standardUserDefaults];[d setInteger:self.sortMode forKey:@"CueSheet.Library.sort"];[d setObject:self.yearFilter?:@"" forKey:@"CueSheet.Library.year"];[d setObject:self.typeFilter?:@"" forKey:@"CueSheet.Library.type"];[d setInteger:self.dateFilter forKey:@"CueSheet.Library.date"];}
 - (void)refresh{
     self.undoButton.enabled=CanHistory(LibraryHistory,NO);self.redoButton.enabled=CanHistory(LibraryHistory,YES);self.undoButton.accessibilityLabel=[@"Undo " stringByAppendingString:HistoryTitle(LibraryHistory,NO)];self.redoButton.accessibilityLabel=[@"Redo " stringByAppendingString:HistoryTitle(LibraryHistory,YES)];NSMutableArray *visible=[NSMutableArray array];NSString *query=Clean(self.search.text);
@@ -1471,7 +1571,7 @@ static NSDictionary *DecodePairing(NSString *input){
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)p{
     UITableViewCell *c=[t dequeueReusableCellWithIdentifier:@"sheet"];if(!c)c=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"sheet"];
     NSDictionary *s=self.visibleSheets[p.row];c.textLabel.text=s[@"name"];c.textLabel.font=[UIFont boldSystemFontOfSize:22];c.textLabel.numberOfLines=1;
-    NSInteger progress=[s[@"position"] integerValue];NSUInteger count=[s[@"cues"] count];NSString *resume=OnActBreak(s)?@" · End of act":progress>0&&progress<(NSInteger)count?[NSString stringWithFormat:@" · Resume %ld",(long)progress+1]:progress>0&&progress==(NSInteger)count?@" · Complete":@"";c.detailTextLabel.text=[NSString stringWithFormat:@"%@\n%lu cues · %ld × %@%@%@",ShowMetadata(s),(unsigned long)count,(long)PositionCount(s),PositionType(s),s[@"syncServer"]?(DirtySheet(s)?@" · Local edits":@" · Linked"):@"",resume];c.detailTextLabel.numberOfLines=2;c.accessoryType=UITableViewCellAccessoryDisclosureIndicator;return c;
+    NSInteger progress=[s[@"position"] integerValue];NSUInteger count=[s[@"cues"] count];NSString *resume=OnActBreak(s)?@" · End of act":progress>0&&progress<(NSInteger)count?[NSString stringWithFormat:@" · Resume %ld",(long)progress+1]:progress>0&&progress==(NSInteger)count?@" · Complete":@"";c.detailTextLabel.text=[NSString stringWithFormat:@"%@\n%lu cues · %ld × %@%@%@",ShowMetadata(s),(unsigned long)count,(long)PositionCount(s),PositionType(s),[s[@"liveSync"] boolValue]?@" · Live sync":s[@"syncServer"]?(DirtySheet(s)?@" · Local edits":@" · Linked"):@"",resume];c.detailTextLabel.numberOfLines=2;c.accessoryType=UITableViewCellAccessoryDisclosureIndicator;return c;
 }
 - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)p{[t deselectRowAtIndexPath:p animated:YES];[self.search resignFirstResponder];[self open:self.visibleSheets[p.row]];}
 - (void)tableView:(UITableView *)t commitEditingStyle:(UITableViewCellEditingStyle)style forRowAtIndexPath:(NSIndexPath *)p{if(style==UITableViewCellEditingStyleDelete){id sheet=self.visibleSheets[p.row];Confirm(self,@"Delete cue sheet?",@"This removes the show and its cues. You can restore it with Undo in the library while history is retained.",^{NSUInteger at=[[CSStore shared].sheets indexOfObjectIdenticalTo:sheet];if(at!=NSNotFound){RecordMembership(sheet,at,NO,@"Delete show");[[CSStore shared].sheets removeObjectAtIndex:at];[[CSStore shared] save];[self refresh];}});}}
@@ -1479,6 +1579,7 @@ static NSDictionary *DecodePairing(NSString *input){
 
 @interface CSApp : UIResponder <UIApplicationDelegate>
 @property(nonatomic,strong) UIWindow *window;
+@property(nonatomic,strong) NSTimer *liveTimer;
 @end
 @implementation CSApp
 - (BOOL)application:(UIApplication *)app didFinishLaunchingWithOptions:(NSDictionary *)options{
@@ -1486,8 +1587,9 @@ static NSDictionary *DecodePairing(NSString *input){
     NSUserDefaults *d=[NSUserDefaults standardUserDefaults];NSString *active=[d stringForKey:ActiveShowKey];NSMutableDictionary *sheet=active.length?LocalSheet(active):nil;
     if(sheet&&[sheet[@"cues"] count]){CSCues *cues=[[CSCues alloc] initWithStyle:UITableViewStylePlain];cues.sheet=sheet;CSShow *show=[CSShow new];show.sheet=sheet;[nav setViewControllers:@[lib,cues,show] animated:NO];[nav setToolbarHidden:YES animated:NO];}
     else if(active){[d removeObjectForKey:ActiveShowKey];[d synchronize];}
-    self.window.rootViewController=nav;[self.window makeKeyAndVisible];return YES;
+    self.window.rootViewController=nav;[self.window makeKeyAndVisible];self.liveTimer=[NSTimer scheduledTimerWithTimeInterval:2.5 target:self selector:@selector(syncTick) userInfo:nil repeats:YES];return YES;
 }
+- (void)syncTick{SyncRefresh(nil,YES);}
 - (void)flushSaves{[[CSStore shared] flush];FlushHistory();dispatch_sync(SaveQueue(),^{[[NSUserDefaults standardUserDefaults] synchronize];});}
 - (void)applicationWillResignActive:(UIApplication *)app{[self flushSaves];}
 - (void)applicationDidEnterBackground:(UIApplication *)app{[self flushSaves];}
