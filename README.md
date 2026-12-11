@@ -1,3 +1,7 @@
+## Version 1.18.0
+
+Configure crew slots in Show settings → Manage crew & variables. Stable numbered slots retain existing cues; name individual roles, optionally assign a person, and define choice lists (e.g. Edge=Soft,Hard; Shot size=Full body,Headshot). Follow spot preset includes edge and shot size. New cues in configured crew sheets start unassigned, select each intended position. Existing cue assignments infer relevance from existing content unless explicitly overridden. Role-specific show mode hides other crew panels, skips unassigned cue stops, preserves act boundaries and displays selected role variables. Shared trigger remains common to assigned roles. Protocol 4 requires matching native companion. No login/access control; role selection is a display filter. Physical cross-device and performance testing required.
+
 ## Version 1.17.0
 
 Optional cue entrance location (house left/right, auditorium left/right, stage left/right) with an audience-view stage map in editor and current show trigger row. Auditorium arrows come from the front corners; house arrows are lateral downstage, stage wings lateral upstage. Stage left is audience right. Up Next and list include entrance text. Existing cues have no entrance by default; operator navigation rules unchanged. Protocol 3 requires native companion 1.17 on both sides to avoid older clients dropping entrance metadata. Existing cue content, drawings and show IDs retained. Physical display testing pending.
