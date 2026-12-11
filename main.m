@@ -627,12 +627,13 @@ static void ConfigureSheet(UIViewController *vc,NSMutableDictionary *sheet,BOOL 
 @property(nonatomic,strong) NSDictionary *sheet;
 @property(nonatomic,copy) void (^selected)(NSInteger);
 @property(nonatomic,strong) NSMutableArray *starts;
+@property(nonatomic,strong) NSData *visibleEvents;
 @end
 @implementation CSJump
-- (void)viewDidLoad {[super viewDidLoad];self.title=@"Jump to scene";self.starts=[NSMutableArray array];for(NSUInteger i=0;i<self.cues.count;i++)if(i==0||!SameSection(self.cues[i],self.cues[i-1]))[self.starts addObject:@(i)];self.navigationItem.leftBarButtonItem=[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemCancel target:self action:@selector(close)];self.tableView.rowHeight=CSRowHeight;}
+- (void)viewDidLoad {[super viewDidLoad];self.title=@"Jump to scene";self.starts=[NSMutableArray array];if(self.visibleEvents){const int *events=self.visibleEvents.bytes;NSUInteger count=self.visibleEvents.length/sizeof(int);NSDictionary *last=nil;for(NSUInteger j=0;j<count;j++){if(CSNavIsBreak(events[j]))continue;NSInteger i=CSNavIndex(events[j]);if(i<0||i>=(NSInteger)self.cues.count)continue;NSDictionary *cue=self.cues[i];if(!last||!SameSection(last,cue)){[self.starts addObject:@(i)];last=cue;}}}else for(NSUInteger i=0;i<self.cues.count;i++)if(i==0||!SameSection(self.cues[i],self.cues[i-1]))[self.starts addObject:@(i)];self.navigationItem.leftBarButtonItem=[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemCancel target:self action:@selector(close)];self.tableView.rowHeight=CSRowHeight;}
 - (void)close {[self dismissViewControllerAnimated:YES completion:nil];}
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)section{return self.starts.count;}
-- (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)p{UITableViewCell *cell=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];NSInteger i=[self.starts[p.row] integerValue];cell.textLabel.text=NamedSection(self.sheet,self.cues[i]);cell.textLabel.adjustsFontSizeToFitWidth=YES;cell.detailTextLabel.text=[NSString stringWithFormat:@"Starts at Cue %ld · %@",(long)i+1,CueSummary(self.cues[i],self.sheet)];return cell;}
+- (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)p{UITableViewCell *cell=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];NSInteger i=[self.starts[p.row] integerValue];cell.textLabel.text=NamedSection(self.sheet,self.cues[i]);cell.textLabel.adjustsFontSizeToFitWidth=YES;NSDictionary *cue=self.cues[i];NSString *summary=Str(cue[@"trigger"]);if(!summary.length)summary=self.visibleEvents?SpotTitle(cue,SelectedPosition(self.sheet)):CueSummary(cue,self.sheet);cell.detailTextLabel.text=[NSString stringWithFormat:@"Starts at Cue %ld%@",(long)i+1,summary.length?[@" · " stringByAppendingString:summary]:@""];return cell;}
 - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)p{NSInteger i=[self.starts[p.row] integerValue];void (^selected)(NSInteger)=self.selected;[self dismissViewControllerAnimated:YES completion:^{if(selected)selected(i);}];}
 @end
 
@@ -726,10 +727,10 @@ static NSData *NavigationStops(NSDictionary *sheet){
         NSDictionary *cue=cues[p];BOOL changed=NO;
         for(NSInteger i=1;i<=quantity;i++){
             NSString *action=SpotTitle(cue,i),*note=SpotNotes(cue,i);
-            BOOL explicit=PositionExplicit(cue,i),assigned=PositionAssigned(cue,i);if((all||i==selected)&&(explicit?assigned:(CSNavChange(action.length>0,[action isEqual:last[i-1]],note.length>0,[note isEqual:notes[i-1]])||VariableSummary(sheet,cue,i).length)))changed=YES;
+            BOOL explicit=PositionExplicit(cue,i),assigned=PositionAssigned(cue,i);if((all||i==selected)&&CSNavRoleChange(explicit,assigned,CSNavChange(action.length>0,[action isEqual:last[i-1]],note.length>0,[note isEqual:notes[i-1]]),VariableSummary(sheet,cue,i).length>0))changed=YES;
             if(!explicit||assigned){if(action.length)last[i-1]=action;notes[i-1]=note;}
         }
-        if(changed||(!CrewMode(sheet)&&p==0&&(!PositionExplicit(cue,selected)||PositionAssigned(cue,selected)))){int event=CSNavEvent((int)p,false);[stops appendBytes:&event length:sizeof(event)];}
+        if(changed||(all&&p==0&&!PositionExplicit(cue,selected))){int event=CSNavEvent((int)p,false);[stops appendBytes:&event length:sizeof(event)];}
         if(ActBreakAt(cues,p)){int event=CSNavEvent((int)p,true);[stops appendBytes:&event length:sizeof(event)];}
     }
     int end=CSNavEvent((int)cues.count,false);[stops appendBytes:&end length:sizeof(end)];return stops;
@@ -906,14 +907,14 @@ static NSData *NavigationStops(NSDictionary *sheet){
     self.upNextHeading.text=hasNext?[NSString stringWithFormat:@"UP NEXT · CUE %ld · %@",(long)nextIndex+1,NamedSection(self.sheet,up)]:@"UP NEXT · END OF SHOW";
     NSMutableAttributedString *trigger=[NSMutableAttributedString new],*mine=[NSMutableAttributedString new],*others=[NSMutableAttributedString new];
     NSString *t=Str(up[@"trigger"]);if(EntranceIndex(up))t=[NSString stringWithFormat:@"%@%@Entrance: %@",t,t.length?@"\n":@"",EntranceLabel(up)];[self appendPreview:trigger title:@"TRIGGER / STANDBY" value:hasNext?(t.length?t:@"No trigger recorded"):@"Show complete" color:Muted()];
-    NSString *a=SpotTitle(up,spot);NSString *vars=VariableSummary(self.sheet,up,spot);if(vars.length)a=[NSString stringWithFormat:@"%@%@%@",a,a.length?@"\n":@"",vars];[self appendPreview:mine title:[PositionName(self.sheet,spot) uppercaseString] value:hasNext?(a.length?a:@"No new action"):@"—" color:Accent()];
+    NSString *a=PositionAssigned(up,spot)?SpotTitle(up,spot):@"";NSString *vars=PositionAssigned(up,spot)?VariableSummary(self.sheet,up,spot):@"";if(vars.length)a=[NSString stringWithFormat:@"%@%@%@",a,a.length?@"\n":@"",vars];[self appendPreview:mine title:[PositionName(self.sheet,spot) uppercaseString] value:hasNext?(a.length?a:@"No new action"):@"—" color:Accent()];
     for(NSInteger i=1;ShowOtherPositions(self.sheet)&&i<=PositionCount(self.sheet);i++){if(i==spot||!PositionAssigned(up,i))continue;NSString *action=SpotTitle(up,i);[self appendPreview:others title:[PositionName(self.sheet,i) uppercaseString] value:hasNext?(action.length?action:@"No new action"):@"—" color:Muted()];}
     self.upNextTrigger.attributedText=trigger;self.upNextMine.attributedText=mine;self.upNextOthers.attributedText=others;
     for(UITextView *v in @[self.upNextTrigger,self.upNextMine,self.upNextOthers])[v setContentOffset:CGPointZero animated:NO];
 }
 - (void)render {
     NSArray *cues=self.sheet[@"cues"];NSInteger n=cues.count,p=MAX(0,MIN([self.sheet[@"position"] integerValue],n)),spot=SelectedPosition(self.sheet);self.sheet[@"position"]=@(p);
-    if(CrewMode(self.sheet)||(p<n&&PositionExplicit(cues[p],spot)&&!PositionAssigned(cues[p],spot)&&!ShowOtherPositions(self.sheet))){[self ensureNavigation];const int *events=self.navStops.bytes;NSUInteger count=self.navStops.length/sizeof(int);int current=CSNavEvent((int)p,OnActBreak(self.sheet));for(NSUInteger j=0;j<count;j++)if(events[j]>=current){p=CSNavIndex(events[j]);self.sheet[@"position"]=@(p);if(CSNavIsBreak(events[j]))self.sheet[@"actBreak"]=@(p);else [self.sheet removeObjectForKey:@"actBreak"];break;}}
+    if(!ShowOtherPositions(self.sheet)){[self ensureNavigation];const int *events=self.navStops.bytes;NSUInteger count=self.navStops.length/sizeof(int);int current=CSNavEvent((int)p,OnActBreak(self.sheet));int event=CSNavAtOrAfter(events,count,current);p=CSNavIndex(event);self.sheet[@"position"]=@(p);if(CSNavIsBreak(event))self.sheet[@"actBreak"]=@(p);else [self.sheet removeObjectForKey:@"actBreak"];}
     BOOL intermission=OnActBreak(self.sheet),complete=n>0&&p==n,notice=intermission||complete;
     if(!intermission)[self.sheet removeObjectForKey:@"actBreak"];
     self.breakTitle.hidden=!notice;self.breakMessage.hidden=!notice;
@@ -926,7 +927,7 @@ static NSData *NavigationStops(NSDictionary *sheet){
         self.breakTitle.text=intermission?[NSString stringWithFormat:@"END OF ACT %ld",(long)Act(cues[p])]:@"SHOW COMPLETE";
         self.breakMessage.text=intermission?[NSString stringWithFormat:@"Act %ld is complete.\nContinue to Act %ld when ready.",(long)Act(cues[p]),(long)Act(cues[p+1])]:@"All cues completed.";
         [self.previous setTitle:@"Previous cue" forState:UIControlStateNormal];[self.next setTitle:intermission?[NSString stringWithFormat:@"Start Act %ld",(long)Act(cues[p+1])]:@"Complete" forState:UIControlStateNormal];
-        self.previous.enabled=YES;self.previous.alpha=1;self.next.enabled=intermission;self.next.alpha=intermission?1:.5;[self.view setNeedsLayout];SaveProgress(self.sheet);return;
+        self.previous.enabled=[self navigationEvent:NO]!=CSNavEvent((int)p,intermission);self.previous.alpha=self.previous.enabled?1:.5;self.next.enabled=intermission;self.next.alpha=intermission?1:.5;[self.view setNeedsLayout];SaveProgress(self.sheet);return;
     }
     [self.previous setTitle:@"Previous" forState:UIControlStateNormal];[self.next setTitle:@"GO / Next" forState:UIControlStateNormal];
     self.sectionLabel.text=p<n?NamedSection(self.sheet,cues[p]):@" ";self.counter.text=p<n?[NSString stringWithFormat:@"CUE %ld OF %ld",(long)p+1,(long)n]:(n?@"SHOW COMPLETE":@"NO CUES");
@@ -944,7 +945,7 @@ static NSData *NavigationStops(NSDictionary *sheet){
     [self renderUpcoming:cues position:p spot:spot];
     [self.otherToggle setTitle:self.otherBody.hidden?@"Show others":@"Hide others" forState:UIControlStateNormal];
     [self.positionButton setTitle:[@"I'm " stringByAppendingString:PositionDisplay(self.sheet,spot)] forState:UIControlStateNormal];
-    [self.body setContentOffset:CGPointZero animated:NO];[self.otherBody setContentOffset:CGPointZero animated:NO];[self refreshInk];self.previous.enabled=p>0;self.next.enabled=p<n;self.previous.alpha=p>0?1:.5;self.next.alpha=p<n?1:.5;[self.view setNeedsLayout];SaveProgress(self.sheet);
+    [self.body setContentOffset:CGPointZero animated:NO];[self.otherBody setContentOffset:CGPointZero animated:NO];[self refreshInk];self.previous.enabled=[self navigationEvent:NO]!=CSNavEvent((int)p,NO);self.next.enabled=p<n;self.previous.alpha=self.previous.enabled?1:.5;self.next.alpha=p<n?1:.5;[self.view setNeedsLayout];SaveProgress(self.sheet);
 }
 - (void)choosePosition{
     UIAlertController *a=[UIAlertController alertControllerWithTitle:@"Your position" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
@@ -955,7 +956,7 @@ static NSData *NavigationStops(NSDictionary *sheet){
 - (void)back {int current=CSNavEvent((int)[self.sheet[@"position"] integerValue],OnActBreak(self.sheet));int target=[self navigationEvent:NO];if(target!=current)[self applyNavigationEvent:target];}
 - (void)advance {int current=CSNavEvent((int)[self.sheet[@"position"] integerValue],OnActBreak(self.sheet));int target=[self navigationEvent:YES];if(target!=current)[self applyNavigationEvent:target];}
 - (void)restart {Confirm(self,@"Restart show?",@"This returns to Cue 1.",^{[self.sheet removeObjectForKey:@"actBreak"];self.sheet[@"position"]=@0;[self render];});}
-- (void)jump {CSJump *v=[[CSJump alloc] initWithStyle:UITableViewStylePlain];v.cues=self.sheet[@"cues"];v.sheet=self.sheet;__weak CSShow *weakSelf=self;v.selected=^(NSInteger i){CSShow *s=weakSelf;if(s){[s.sheet removeObjectForKey:@"actBreak"];s.sheet[@"position"]=@(i);[s render];}};UINavigationController *nav=[[UINavigationController alloc] initWithRootViewController:v];nav.modalPresentationStyle=UIModalPresentationFormSheet;ApplyChrome(nav);[self presentViewController:nav animated:YES completion:nil];}
+- (void)jump {CSJump *v=[[CSJump alloc] initWithStyle:UITableViewStylePlain];v.cues=self.sheet[@"cues"];v.sheet=self.sheet;if(!ShowOtherPositions(self.sheet)){[self ensureNavigation];v.visibleEvents=self.navStops;}__weak CSShow *weakSelf=self;v.selected=^(NSInteger i){CSShow *s=weakSelf;if(s){[s.sheet removeObjectForKey:@"actBreak"];s.sheet[@"position"]=@(i);[s render];}};UINavigationController *nav=[[UINavigationController alloc] initWithRootViewController:v];nav.modalPresentationStyle=UIModalPresentationFormSheet;ApplyChrome(nav);[self presentViewController:nav animated:YES completion:nil];}
 @end
 
 static NSAttributedString *CueRowText(NSDictionary *cue,NSInteger number,NSDictionary *sheet) {
