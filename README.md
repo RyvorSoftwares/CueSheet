@@ -1,3 +1,7 @@
+## Version 1.19.0
+
+Each variable can have an optional default choice. Select Default beside a choice, or No default. New cue forms snapshot configured defaults per position; existing cues retain stored values, including unspecified values. Removing a default choice clears the default, editing its text updates the default, and variable deletion clears its default. Defaults alone never assign a crew member. Protocol 5 requires native companion 1.19.0.
+
 ## Version 1.18.1
 
 Crew configuration opens a full-screen, scrollable role editor instead of a multi-field alert. Each variable opens its own full-screen editor with individual choice rows, add/remove controls and validation. Follow spot preset adds only missing variables, preserving custom choices. Save the variable, then crew position, then Show settings to commit. No wire/schema changes; compatible with desktop v1.18.0. Existing cue values are retained when definitions change. Physical iPad layout and keyboard testing still required.
