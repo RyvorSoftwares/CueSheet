@@ -43,6 +43,10 @@ jobs:
         run: |
           cc -std=c99 -Wall -Wextra -Werror tests/test_act_plan.c -o "$RUNNER_TEMP/test_act_plan"
           "$RUNNER_TEMP/test_act_plan"
+      - name: Test entrance direction geometry
+        run: |
+          cc -std=c99 -Wall -Wextra -Werror tests/test_entrance.c -o "$RUNNER_TEMP/test_entrance"
+          "$RUNNER_TEMP/test_entrance"
       - name: Install legacy iOS toolchain
         shell: bash
         run: |
