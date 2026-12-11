@@ -115,9 +115,6 @@ static NSString *VariableSummary(NSDictionary *sheet,NSDictionary *cue,NSInteger
 static BOOL PositionAssigned(NSDictionary *cue,NSInteger i){NSDictionary *v=cue[@"positions"][[NSString stringWithFormat:@"%ld",(long)i]];if(v[@"assigned"])return [v[@"assigned"] boolValue];return Str(v[@"action"]).length||Str(v[@"notes"]).length||[v[@"values"] count];}
 static BOOL PositionExplicit(NSDictionary *cue,NSInteger i){return cue[@"positions"][[NSString stringWithFormat:@"%ld",(long)i]][@"assigned"]!=nil;}
 static BOOL ShowOtherPositions(NSDictionary *sheet){return !CrewMode(sheet)&&PositionCount(sheet)>1&&[sheet[@"showOther"] boolValue];}
-// Definitions use a small editable text format, e.g. Edge=Soft,Hard; Shot size=Full body,Headshot.
-static NSDictionary *ParseFields(NSString *raw){NSMutableDictionary *out=[NSMutableDictionary dictionary];if(!Clean(raw).length)return out;for(NSString *part in [raw componentsSeparatedByString:@";"]){NSArray *pair=[part componentsSeparatedByString:@"="];if(pair.count!=2)return nil;NSString *key=Clean(pair[0]);if(!key.length||key.length>64||out[key]||out.count>=8)return nil;NSMutableArray *options=[NSMutableArray array];for(NSString *v in [pair[1] componentsSeparatedByString:@","]){NSString *value=Clean(v);if(!value.length||value.length>128||options.count>=20||[options containsObject:value])return nil;[options addObject:value];}out[key]=options;}return out;}
-static NSString *FieldDefinition(NSDictionary *fields){NSMutableArray *parts=[NSMutableArray array];for(NSString *key in [[fields allKeys] sortedArrayUsingSelector:@selector(compare:)])[parts addObject:[NSString stringWithFormat:@"%@=%@",key,[fields[key] componentsJoinedByString:@", "]]];return [parts componentsJoinedByString:@"; "];}
 
 static NSString *PositionKey(NSInteger index){return [NSString stringWithFormat:@"%ld",(long)index];}
 static NSInteger CompareSection(NSDictionary *a,NSDictionary *b){if(Act(a)!=Act(b))return Act(a)<Act(b)?-1:1;return CSSceneCompare([SceneNumber(a) UTF8String],[SceneNumber(b) UTF8String]);}
@@ -391,6 +388,118 @@ static NSString *ShowMetadata(NSDictionary *sheet){
 - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)p{[t deselectRowAtIndexPath:p animated:YES];if(p.row>=self.rows.count)return;NSDictionary *row=self.rows[p.row];if(self.actNumber){[self editScene:row];return;}CSSceneManager *v=[[CSSceneManager alloc] initWithStyle:UITableViewStylePlain];v.sheet=self.sheet;v.actNumber=Act(row);[self.navigationController pushViewController:v animated:YES];}
 @end
 
+// Full-screen forms use the same layout and theme as the rest of the iPad app.
+// Edits stay in the show-settings draft until the user saves the show.
+@interface CSCrewForm : UIViewController <UITextFieldDelegate>
+@property(nonatomic,strong) UIScrollView *scroll;
+@property(nonatomic,strong) NSMutableArray *rows;
+@property(nonatomic,strong) NSMutableDictionary *heights;
+- (void)append:(UIView *)view height:(CGFloat)height;
+- (void)removeRow:(UIView *)view;
+- (UILabel *)label:(NSString *)title large:(BOOL)large;
+- (UITextField *)field:(NSString *)value placeholder:(NSString *)placeholder;
+- (UIButton *)button:(NSString *)title action:(SEL)action primary:(BOOL)primary;
+- (void)focus:(UITextField *)field;
+@end
+@implementation CSCrewForm
+- (void)viewDidLoad {
+    [super viewDidLoad];self.view.backgroundColor=Canvas();ApplyChrome(self.navigationController);
+    self.scroll=[[UIScrollView alloc] initWithFrame:self.view.bounds];self.scroll.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;self.scroll.alwaysBounceVertical=YES;self.scroll.keyboardDismissMode=UIScrollViewKeyboardDismissModeOnDrag;[self.view addSubview:self.scroll];
+    self.rows=[NSMutableArray array];self.heights=[NSMutableDictionary dictionary];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(keyboard:) name:UIKeyboardWillChangeFrameNotification object:nil];
+}
+- (void)dealloc{[[NSNotificationCenter defaultCenter] removeObserver:self];}
+- (NSValue *)rowKey:(UIView *)view{return [NSValue valueWithNonretainedObject:view];}
+- (void)append:(UIView *)view height:(CGFloat)height{[self.rows addObject:view];self.heights[[self rowKey:view]]=@(height);[self.scroll addSubview:view];[self.view setNeedsLayout];}
+- (void)removeRow:(UIView *)view{[self.heights removeObjectForKey:[self rowKey:view]];[self.rows removeObjectIdenticalTo:view];[view removeFromSuperview];[self.view setNeedsLayout];}
+- (UILabel *)label:(NSString *)title large:(BOOL)large{UILabel *l=[UILabel new];l.text=title;l.numberOfLines=0;l.font=large?[UIFont boldSystemFontOfSize:26]:[UIFont systemFontOfSize:15];l.textColor=large?Ink():Muted();return l;}
+- (UITextField *)field:(NSString *)value placeholder:(NSString *)placeholder{UITextField *f=[UITextField new];f.text=value;f.placeholder=placeholder;f.font=[UIFont systemFontOfSize:19];f.borderStyle=UITextBorderStyleRoundedRect;f.delegate=self;f.returnKeyType=UIReturnKeyDone;ThemeField(f);[f addTarget:self action:@selector(focus:) forControlEvents:UIControlEventEditingDidBegin];return f;}
+- (UIButton *)button:(NSString *)title action:(SEL)action primary:(BOOL)primary{UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];[b setTitle:title forState:UIControlStateNormal];ThemeButton(b,primary);[b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];return b;}
+- (void)viewDidLayoutSubviews{
+    [super viewDidLayoutSubviews];CGFloat width=CSFormContentWidth(self.scroll.bounds.size.width),x=(self.scroll.bounds.size.width-width)/2,y=CSPad;
+    for(UIView *row in self.rows){CGFloat h=[self.heights[[self rowKey:row]] doubleValue];if(h<=0)h=MAX(22,ceil([row sizeThatFits:CGSizeMake(width,CGFLOAT_MAX)].height));row.frame=CGRectMake(x,y,width,h);y+=h+CSGap;}
+    self.scroll.contentSize=CGSizeMake(self.scroll.bounds.size.width,y+CSPad-CSGap);
+}
+- (void)focus:(UITextField *)field{CGRect r=[field convertRect:field.bounds toView:self.scroll];[self.scroll scrollRectToVisible:CGRectInset(r,0,-12) animated:YES];}
+- (void)keyboard:(NSNotification *)n{if(self.navigationController.topViewController!=self)return;CGRect r=[self.view convertRect:[n.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue] fromView:nil];UIEdgeInsets inset=self.scroll.contentInset;inset.bottom=MAX(0,CGRectGetMaxY(self.view.bounds)-CGRectGetMinY(r));self.scroll.contentInset=inset;self.scroll.scrollIndicatorInsets=inset;for(UIView *row in self.rows){if([row isKindOfClass:[UITextField class]]&&row.isFirstResponder)[self focus:(UITextField *)row];for(UIView *child in row.subviews)if([child isKindOfClass:[UITextField class]]&&child.isFirstResponder)[self focus:(UITextField *)child];}}
+- (BOOL)textFieldShouldReturn:(UITextField *)f{[f resignFirstResponder];return NO;}
+@end
+
+@interface CSCrewChoiceRow : UIView
+@property(nonatomic,strong) UITextField *field;
+@property(nonatomic,strong) UIButton *remove;
+@end
+@implementation CSCrewChoiceRow
+- (void)layoutSubviews{[super layoutSubviews];CGFloat w=self.bounds.size.width,h=self.bounds.size.height;CGFloat button=MAX(44,MIN(100,w*.30));self.field.frame=CGRectMake(0,0,MAX(1,w-button-CSGap),h);self.remove.frame=CGRectMake(w-button,0,button,h);}
+@end
+
+@interface CSCrewVariableEditor : CSCrewForm
+@property(nonatomic,strong) NSString *originalName;
+@property(nonatomic,strong) NSArray *originalChoices;
+@property(nonatomic,strong) NSArray *reservedNames;
+@property(nonatomic,copy) void (^saved)(NSString *,NSArray *);
+@property(nonatomic,strong) UITextField *nameField;
+@property(nonatomic,strong) NSMutableArray *choices;
+@property(nonatomic,strong) UIButton *addButton;
+@end
+@implementation CSCrewVariableEditor
+- (void)viewDidLoad{
+    [super viewDidLoad];self.title=self.originalName.length?@"Edit variable":@"New variable";self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:@"Save" style:UIBarButtonItemStyleDone target:self action:@selector(save)];
+    [self append:[self label:@"Variable details" large:YES] height:0];[self append:[self label:@"VARIABLE NAME" large:NO] height:0];self.nameField=[self field:self.originalName?:@"" placeholder:@"e.g. Shot size"];[self append:self.nameField height:CSFieldHeight];[self append:[self label:@"AVAILABLE CHOICES" large:NO] height:0];[self append:[self label:@"Add a separate choice for each value. These become selectable options on the cue." large:NO] height:0];
+    self.choices=[NSMutableArray array];for(NSString *choice in self.originalChoices)[self insertChoice:choice];if(!self.choices.count)[self insertChoice:@""];
+    self.addButton=[self button:@"+ Add choice" action:@selector(addChoice) primary:NO];[self append:self.addButton height:CSFieldHeight];self.addButton.enabled=self.choices.count<20;
+    if(self.originalName.length){UIButton *remove=[self button:@"Remove variable" action:@selector(removeVariable) primary:NO];[remove setTitleColor:RGB(0xBC3041) forState:UIControlStateNormal];[self append:remove height:CSFieldHeight];}
+    [self append:[self label:@"Saved cue values are retained if a choice or variable is removed from the configuration." large:NO] height:0];
+}
+- (CSCrewChoiceRow *)insertChoice:(NSString *)value{
+    CSCrewChoiceRow *row=[CSCrewChoiceRow new];row.field=[self field:value placeholder:@"Enter choice"];row.remove=[self button:@"Remove" action:@selector(removeChoice:) primary:NO];[row.remove setTitleColor:RGB(0xBC3041) forState:UIControlStateNormal];row.remove.accessibilityLabel=@"Remove choice";[row addSubview:row.field];[row addSubview:row.remove];[self.choices addObject:row];[self append:row height:CSFieldHeight];if(self.addButton){[self.rows removeObjectIdenticalTo:row];NSUInteger at=[self.rows indexOfObjectIdenticalTo:self.addButton];[self.rows insertObject:row atIndex:at];}return row;
+}
+- (void)addChoice{if(self.choices.count>=20)return;CSCrewChoiceRow *row=[self insertChoice:@""];self.addButton.enabled=self.choices.count<20;[self.view layoutIfNeeded];[row.field becomeFirstResponder];[self focus:row.field];}
+- (void)removeChoice:(UIButton *)sender{CSCrewChoiceRow *row=(CSCrewChoiceRow *)sender.superview;if(![self.choices containsObject:row])return;[row.field resignFirstResponder];[self.choices removeObjectIdenticalTo:row];[self removeRow:row];self.addButton.enabled=YES;}
+- (BOOL)validText:(NSString *)value limit:(NSUInteger)limit{return value.length&&value.length<=limit&&[value rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@";,="]].location==NSNotFound;}
+- (void)save{
+    [self.view endEditing:YES];NSString *name=Clean(self.nameField.text);
+    if(![self validText:name limit:64]||([self.reservedNames containsObject:name]&&![name isEqual:self.originalName])){Alert(self,@"Check variable name",@"Use a unique name (up to 64 characters), without commas, semicolons or equals signs.");return;}
+    NSMutableArray *values=[NSMutableArray array];for(CSCrewChoiceRow *row in self.choices){NSString *v=Clean(row.field.text);if(![self validText:v limit:128]||[values containsObject:v]){Alert(self,@"Check choices",@"Every choice must be non-empty and unique, up to 128 characters, without commas, semicolons or equals signs.");return;}[values addObject:v];}
+    if(!values.count||values.count>20){Alert(self,@"Add a choice",@"A variable needs between 1 and 20 choices.");return;}
+    if(self.saved)self.saved(name,[values copy]);[self.navigationController popViewControllerAnimated:YES];
+}
+- (void)removeVariable{UIAlertController *a=[UIAlertController alertControllerWithTitle:@"Remove variable?" message:@"The variable will no longer be offered in new cue edits. Existing saved cue values will be retained." preferredStyle:UIAlertControllerStyleAlert];[a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];[a addAction:[UIAlertAction actionWithTitle:@"Remove" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x){if(self.saved)self.saved(nil,nil);[self.navigationController popViewControllerAnimated:YES];}]];[self presentViewController:a animated:YES completion:nil];}
+@end
+
+@interface CSCrewEditor : CSCrewForm
+@property(nonatomic,strong) NSMutableDictionary *draft;
+@property(nonatomic,strong) NSString *slotKey;
+@property(nonatomic,strong) NSString *initialName,*initialPerson;
+@property(nonatomic,strong) NSDictionary *initialFields;
+@property(nonatomic,strong) UITextField *roleField,*personField;
+@property(nonatomic,strong) NSMutableDictionary *definitions;
+@property(nonatomic,strong) NSMutableArray *variableRows;
+@property(nonatomic,strong) NSArray *variableNames;
+@end
+@implementation CSCrewEditor
+- (void)viewDidLoad{
+    [super viewDidLoad];self.title=[NSString stringWithFormat:@"Position %@",self.slotKey];self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:@"Save" style:UIBarButtonItemStyleDone target:self action:@selector(save)];
+    self.definitions=CopyTree(self.initialFields?:@{},YES);self.variableRows=[NSMutableArray array];
+    [self append:[self label:@"Crew member details" large:YES] height:0];[self append:[self label:@"ROLE / POSITION NAME" large:NO] height:0];self.roleField=[self field:self.initialName placeholder:@"e.g. Follow Spot 1 or Flys"];[self append:self.roleField height:CSFieldHeight];[self append:[self label:@"ASSIGNED PERSON (OPTIONAL)" large:NO] height:0];self.personField=[self field:self.initialPerson placeholder:@"Enter crew member's name"];[self append:self.personField height:CSFieldHeight];[self append:[self label:@"Cue variables" large:YES] height:0];[self append:[self label:@"Configure the options available to this position when assigning a cue." large:NO] height:0];[self rebuildVariables];
+}
+- (void)addVariableRow:(UIView *)row height:(CGFloat)height{[self.variableRows addObject:row];[self append:row height:height];}
+- (void)rebuildVariables{
+    for(UIView *row in [self.variableRows copy])[self removeRow:row];[self.variableRows removeAllObjects];self.variableNames=[[self.definitions allKeys] sortedArrayUsingSelector:@selector(compare:)];
+    if(!self.variableNames.count)[self addVariableRow:[self label:@"No variables configured yet." large:NO] height:0];
+    for(NSUInteger i=0;i<self.variableNames.count;i++){NSString *key=self.variableNames[i];UIButton *button=[self button:[key stringByAppendingString:@"  ›"] action:@selector(editVariable:) primary:NO];button.tag=i;button.contentHorizontalAlignment=UIControlContentHorizontalAlignmentLeft;[self addVariableRow:button height:CSFieldHeight];[self addVariableRow:[self label:[self.definitions[key] componentsJoinedByString:@" · "] large:NO] height:0];}
+    UIButton *add=[self button:@"+ Add variable" action:@selector(addVariable) primary:NO];add.enabled=self.definitions.count<8;[self addVariableRow:add height:CSFieldHeight];[self addVariableRow:[self button:@"Add follow spot preset" action:@selector(preset) primary:NO] height:CSFieldHeight];[self addVariableRow:[self label:@"The preset adds missing Edge and Shot size variables without replacing your custom choices. Tap Save here, then Save in Show settings to apply your changes." large:NO] height:0];
+}
+- (void)openVariable:(NSString *)key{
+    [self.view endEditing:YES];if(!key&&self.definitions.count>=8)return;CSCrewVariableEditor *v=[CSCrewVariableEditor new];v.originalName=key;v.originalChoices=key?self.definitions[key]:@[];v.reservedNames=self.variableNames;__weak CSCrewEditor *weakSelf=self;
+    v.saved=^(NSString *name,NSArray *choices){CSCrewEditor *editor=weakSelf;if(!editor)return;if(key)[editor.definitions removeObjectForKey:key];if(name)editor.definitions[name]=choices;[editor rebuildVariables];};[self.navigationController pushViewController:v animated:YES];
+}
+- (void)editVariable:(UIButton *)sender{if(sender.tag>=0&&sender.tag<(NSInteger)self.variableNames.count)[self openVariable:self.variableNames[sender.tag]];}
+- (void)addVariable{[self openVariable:nil];}
+- (void)preset{[self.view endEditing:YES];NSDictionary *preset=@{@"Edge":@[@"Soft",@"Hard"],@"Shot size":@[@"Full body",@"Three-quarter",@"Waist up",@"Shoulders",@"Headshot"]};NSUInteger missing=0;for(NSString *key in preset)if(!self.definitions[key])missing++;if(self.definitions.count+missing>8){Alert(self,@"Variable limit",@"There is room for up to eight variables per crew position. Remove an unused variable first.");return;}for(NSString *key in preset)if(!self.definitions[key])self.definitions[key]=preset[key];[self rebuildVariables];}
+- (void)save{[self.view endEditing:YES];NSString *name=Clean(self.roleField.text),*person=Clean(self.personField.text);if(!name.length||name.length>128||person.length>128){Alert(self,@"Check crew details",@"Enter a role name and optional person, each up to 128 characters.");return;}self.draft[self.slotKey]=@{@"name":name,@"person":person,@"fields":CopyTree(self.definitions,YES)};[self.navigationController popViewControllerAnimated:YES];}
+@end
+
 @interface CSCrewManager : CSThemedTable
 @property(nonatomic,strong) NSMutableDictionary *draft;
 @property(nonatomic,strong) NSString *type;
@@ -398,19 +507,12 @@ static NSString *ShowMetadata(NSDictionary *sheet){
 @end
 @implementation CSCrewManager
 - (void)viewDidLoad{[super viewDidLoad];self.title=@"Crew positions";self.tableView.rowHeight=CSRowHeight;}
+- (void)viewWillAppear:(BOOL)animated{[super viewWillAppear:animated];[self.tableView reloadData];}
 - (NSDictionary *)model{return @{@"positionType":self.type?:@"Crew",@"quantity":@(self.count),@"crew":self.draft};}
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)section{return self.count;}
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)p{UITableViewCell *c=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];NSInteger i=p.row+1;NSDictionary *model=[self model];c.textLabel.text=PositionDisplay(model,i);c.detailTextLabel.text=[NSString stringWithFormat:@"Position %ld · %lu variables · Tap to configure",(long)i,(unsigned long)PositionFields(model,i).count];c.accessoryType=UITableViewCellAccessoryDisclosureIndicator;return c;}
 - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)p{
-    [t deselectRowAtIndexPath:p animated:YES];NSInteger i=p.row+1;NSDictionary *model=[self model];NSString *key=PositionKey(i);
-    UIAlertController *a=[UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"Position %ld",(long)i] message:@"Set the role, optional person, and choice lists. Separate variables with semicolons: Edge=Soft,Hard; Shot size=Full body,Headshot. Leave variables empty for a role without them." preferredStyle:UIAlertControllerStyleAlert];
-    [a addTextFieldWithConfigurationHandler:^(UITextField *f){f.placeholder=@"Role (e.g. Flys 1)";f.text=PositionName(model,i);ThemeField(f);}];
-    [a addTextFieldWithConfigurationHandler:^(UITextField *f){f.placeholder=@"Assigned person (optional)";f.text=PositionPerson(model,i);ThemeField(f);}];
-    [a addTextFieldWithConfigurationHandler:^(UITextField *f){f.placeholder=@"Variable definitions";f.text=FieldDefinition(PositionFields(model,i));f.autocorrectionType=UITextAutocorrectionTypeNo;ThemeField(f);}];
-    [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
-    [a addAction:[UIAlertAction actionWithTitle:@"Follow spot preset" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){NSString *name=Clean(a.textFields[0].text),*person=Clean(a.textFields[1].text);if(!name.length||name.length>128||person.length>128)return;self.draft[key]=@{@"name":name,@"person":person,@"fields":@{@"Edge":@[@"Soft",@"Hard"],@"Shot size":@[@"Full body",@"Three-quarter",@"Waist up",@"Shoulders",@"Headshot"]}};[self.tableView reloadData];}]];
-    [a addAction:[UIAlertAction actionWithTitle:@"Save" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){NSString *name=Clean(a.textFields[0].text),*person=Clean(a.textFields[1].text);NSDictionary *fields=ParseFields(a.textFields[2].text);if(!name.length||name.length>128||person.length>128||!fields){dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.35*NSEC_PER_SEC)),dispatch_get_main_queue(),^{Alert(self,@"Check position",@"Enter a role name and up to 8 valid variable definitions. Each may have up to 20 distinct choices.");});return;}self.draft[key]=@{@"name":name,@"person":person,@"fields":fields};[self.tableView reloadData];}]];
-    [self presentViewController:a animated:YES completion:nil];
+    [t deselectRowAtIndexPath:p animated:YES];NSInteger i=p.row+1;NSDictionary *model=[self model];CSCrewEditor *editor=[CSCrewEditor new];editor.draft=self.draft;editor.slotKey=PositionKey(i);editor.initialName=PositionName(model,i);editor.initialPerson=PositionPerson(model,i);editor.initialFields=PositionFields(model,i);[self.navigationController pushViewController:editor animated:YES];
 }
 @end
 

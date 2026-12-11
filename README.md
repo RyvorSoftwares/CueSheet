@@ -1,3 +1,7 @@
+## Version 1.18.1
+
+Crew configuration opens a full-screen, scrollable role editor instead of a multi-field alert. Each variable opens its own full-screen editor with individual choice rows, add/remove controls and validation. Follow spot preset adds only missing variables, preserving custom choices. Save the variable, then crew position, then Show settings to commit. No wire/schema changes; compatible with desktop v1.18.0. Existing cue values are retained when definitions change. Physical iPad layout and keyboard testing still required.
+
 ## Version 1.18.0
 
 Configure crew slots in Show settings → Manage crew & variables. Stable numbered slots retain existing cues; name individual roles, optionally assign a person, and define choice lists (e.g. Edge=Soft,Hard; Shot size=Full body,Headshot). Follow spot preset includes edge and shot size. New cues in configured crew sheets start unassigned, select each intended position. Existing cue assignments infer relevance from existing content unless explicitly overridden. Role-specific show mode hides other crew panels, skips unassigned cue stops, preserves act boundaries and displays selected role variables. Shared trigger remains common to assigned roles. Protocol 4 requires matching native companion. No login/access control; role selection is a display filter. Physical cross-device and performance testing required.
