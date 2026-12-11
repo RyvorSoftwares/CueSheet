@@ -3,6 +3,8 @@
 #include <stdbool.h>
 #include <stddef.h>
 static inline bool CSNavChange(bool actionPresent,bool actionSame,bool notePresent,bool noteSame){return (actionPresent&&!actionSame)||(notePresent&&!noteSame);}
+static inline bool CSNavRoleChange(bool explicitAssignment,bool assigned,bool changed,bool hasVariables){return explicitAssignment?assigned:(changed||hasVariables);}
+static inline int CSNavAtOrAfter(const int *events,size_t n,int current){for(size_t i=0;i<n;i++)if(events[i]>=current)return events[i];return current;}
 static inline bool CSNavKeepCue(int index,bool changed){return index==0||changed;}
 static inline int CSNavEvent(int index,bool actBreak){return index*2+(actBreak?1:0);}
 static inline int CSNavIndex(int event){return event/2;}
